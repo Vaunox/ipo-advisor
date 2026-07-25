@@ -504,26 +504,33 @@ body.compact .meter { margin-top:6px; }
 .ss-fresh .dot { display:inline-block; width:6px; height:6px; border-radius:50%; margin-right:5px; vertical-align:1px; }
 .ss-fresh.live .dot { background:var(--apply); }
 .ss-fresh.done .dot { background:var(--insuf); }
-.ss-svg { display:block; width:100%; height:auto; }
+.ss-svg { display:block; width:100%; height:auto; overflow:visible; }
 .ss-axis { stroke:var(--line2); stroke-width:1; }
-.ss-grid { stroke:var(--line); stroke-width:1; stroke-dasharray:2 4; }
-.ss-tick { font-family:'Fira Code'; font-size:8px; fill:var(--tx3); }
+/* Solid hairline grid, one shade off the surface (dashing reads as a threshold — reserved for 1×). */
+.ss-grid { stroke:var(--line); stroke-width:1; opacity:.55; }
+.ss-tick { font-family:'Fira Code'; font-size:8.5px; fill:var(--tx3); font-variant-numeric:tabular-nums; }
+.ss-tick.edge { fill:var(--tx2); } /* the two labelled domain endpoints read a touch stronger */
+/* The 1× reference: a dashed threshold (dashing is correct here — it IS a threshold), with its own
+   tick a step brighter so "fully subscribed" is always locatable even when auto-scaled. */
+.ss-oneline { stroke:var(--tx3); stroke-width:1; stroke-dasharray:4 3; opacity:.7; }
+.ss-onetick { font-family:'Fira Code'; font-size:8.5px; fill:var(--tx2); font-weight:600; font-variant-numeric:tabular-nums; }
+.ss-divider { stroke:var(--line2); stroke-width:1; opacity:.45; } /* day boundary on the x-axis */
+.ss-daylabel { font-family:'Fira Code'; font-size:9px; fill:var(--tx2); letter-spacing:.02em; }
+.ss-timelabel { font-family:'Fira Code'; font-size:7.5px; fill:var(--tx3); opacity:.8; }
 /* QIB takes the same green the Subscription card already gives it — one meaning, one colour. */
-.ss-qib { fill:none; stroke:var(--apply); stroke-width:2; stroke-linejoin:round; stroke-linecap:round; }
-.ss-nii { fill:none; stroke:var(--accent); stroke-width:1.6; stroke-linejoin:round; stroke-linecap:round; }
-.ss-ret { fill:none; stroke:var(--marginal); stroke-width:1.6; stroke-linejoin:round; stroke-linecap:round; }
-circle.ss-dot { stroke:var(--panel); stroke-width:1.5; }
-circle.ss-dot.ss-qib { fill:var(--apply); stroke-width:1.5; }
-circle.ss-dot.ss-nii { fill:var(--accent); stroke-width:1.5; }
-circle.ss-dot.ss-ret { fill:var(--marginal); stroke-width:1.5; }
-.ss-legend { display:flex; gap:16px; margin-top:10px; font-family:'Fira Code'; font-size:10px; color:var(--tx3); }
-.ss-legend .k { display:inline-flex; align-items:center; gap:6px; }
-.ss-legend i { width:14px; height:2px; border-radius:2px; display:inline-block; }
+.ss-qib { fill:none; stroke:var(--apply); stroke-width:2.1; stroke-linejoin:round; stroke-linecap:round; }
+.ss-nii { fill:none; stroke:var(--accent); stroke-width:1.7; stroke-linejoin:round; stroke-linecap:round; }
+.ss-ret { fill:none; stroke:var(--marginal); stroke-width:1.7; stroke-linejoin:round; stroke-linecap:round; }
+circle.ss-dot { stroke:var(--panel); stroke-width:1.5; } /* single-reading run: fill set inline per series */
+circle.ss-enddot { stroke:var(--panel); stroke-width:2; } /* end-of-line marker: fill set inline per series */
+.ss-endval { font-family:'Fira Code'; font-size:9px; font-weight:600; font-variant-numeric:tabular-nums; }
+.ss-legend { display:flex; gap:18px; margin-top:12px; font-family:'Fira Code'; font-size:10px; color:var(--tx2); }
+.ss-legend .k { display:inline-flex; align-items:center; gap:7px; }
+.ss-legend i { width:16px; height:2.5px; border-radius:2px; display:inline-block; }
 .ss-legend i.ss-qib { background:var(--apply); }
 .ss-legend i.ss-nii { background:var(--accent); }
 .ss-legend i.ss-ret { background:var(--marginal); }
-.ss-legend b { color:var(--tx2); font-weight:500; margin-left:3px; }
-.ss-gapnote { font-family:'Fira Code'; font-size:9px; fill:var(--tx3); }
+.ss-gapnote { font-family:'Fira Code'; font-size:8px; fill:var(--tx3); }
 .ss-msg { font-size:12px; fill:var(--tx3); }
 /* Amber is reserved for "we could not find out" — never for honest, known absence. */
 .ss-msg.warn { fill:var(--marginal); }
