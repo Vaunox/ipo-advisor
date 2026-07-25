@@ -11,7 +11,17 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { SeriesSample, SeriesView } from './api/types'
-import { MESSAGES, chartState, fmtMultiple, freshnessLabel, splitRuns } from './series.ts'
+import {
+  MESSAGES,
+  autoLogDomain,
+  chartState,
+  clipToSessions,
+  fmtMultiple,
+  freshnessLabel,
+  logTicks,
+  outOfSessionChanges,
+  splitRuns,
+} from './series.ts'
 
 const T0 = Date.parse('2026-05-15T10:00:00+05:30')
 const CYCLE = 30 * 60 * 1000
@@ -27,6 +37,22 @@ function sample(offsetCycles: number, qib = 1): SeriesSample {
     bnii_sub: qib * 0.5,
     retail_sub: qib * 0.4,
     total_sub: qib * 0.7,
+  }
+}
+
+// A reading pinned to an explicit IST wall-clock string, so the 10 AM–6 PM window logic (which reads
+// the ISO digits, timezone-safe) is exercised at the intended session times.
+function ist(iso: string, qib: number | null, nii = qib, ret = qib): SeriesSample {
+  return {
+    schema_version: 1,
+    captured_at: iso,
+    source_update_time: null,
+    qib_sub: qib,
+    nii_sub: nii,
+    snii_sub: null,
+    bnii_sub: null,
+    retail_sub: ret,
+    total_sub: null,
   }
 }
 
@@ -160,7 +186,131 @@ test('the reading count is singular for one and plural otherwise', () => {
 // --- formatting ----------------------------------------------------------------------------------
 
 test('multiples format readably at both ends of the range', () => {
-  assert.equal(fmtMultiple(0.2933439937823973), '0.29x')
-  assert.equal(fmtMultiple(1.5926609711721422), '1.59x')
-  assert.equal(fmtMultiple(92.4), '92x')
+  // `×` (not ascii "x") to match the Subscription-(final) card directly above the chart.
+  assert.equal(fmtMultiple(0.2933439937823973), '0.29×')
+  assert.equal(fmtMultiple(1.5926609711721422), '1.59×')
+  assert.equal(fmtMultiple(92.4), '92×')
+  assert.equal(fmtMultiple(267.3627885093547), '267×', 'whole numbers past 10× — no noisy decimals')
+  assert.equal(fmtMultiple(8.442560883950621), '8.44×', 'up to two decimals in the 1–10× band')
+  assert.equal(fmtMultiple(1), '1×', 'the reference reads "1×", never "1.0×"')
+  assert.equal(fmtMultiple(1.1), '1.1×', 'a trailing zero is stripped (1.10 → 1.1)')
+  assert.equal(fmtMultiple(0.5092563265415044), '0.51×')
+})
+
+// --- the display window: clip to the live session, drop dead days --------------------------------
+
+test('clipToSessions keeps only 10 AM–6 PM readings and drops days that never moved', () => {
+  const samples = [
+    // 07-23: pre-bid null (before 10 AM) → excluded; a real climb in-session; a post-6 PM re-stamp
+    ist('2026-07-23T09:38:00+05:30', null),
+    ist('2026-07-23T10:08:00+05:30', 0.1),
+    ist('2026-07-23T12:00:00+05:30', 0.6),
+    ist('2026-07-23T17:12:00+05:30', 1.4),
+    ist('2026-07-23T17:42:00+05:30', 1.4), // in-session flat tail (settle) — kept
+    ist('2026-07-23T18:30:00+05:30', 1.4), // after 6 PM → excluded
+    // 07-24: entirely flat across the session (a holiday / no bidding) → whole day dropped
+    ist('2026-07-24T10:08:00+05:30', 1.4),
+    ist('2026-07-24T12:00:00+05:30', 1.4),
+    ist('2026-07-24T17:12:00+05:30', 1.4),
+  ]
+  const segs = clipToSessions(samples)
+  assert.equal(segs.length, 1, 'the motionless day is dropped entirely')
+  assert.equal(segs[0].day, '2026-07-23')
+  const times = segs[0].samples.map((s) => s.captured_at.slice(11, 16))
+  assert.deepEqual(times, ['10:08', '12:00', '17:12', '17:42'], 'pre-10AM and post-6PM readings are clipped; the in-session flat tail stays')
+})
+
+test('clipToSessions keeps a flat-DURING-session book — flat is real signal, not a dropped day', () => {
+  // The book opened, moved once, then sat flat through the afternoon: still a change-day, all kept.
+  const samples = [
+    ist('2026-07-23T10:08:00+05:30', 0.5),
+    ist('2026-07-23T10:38:00+05:30', 1.2),
+    ist('2026-07-23T14:00:00+05:30', 1.2),
+    ist('2026-07-23T17:12:00+05:30', 1.2),
+  ]
+  const segs = clipToSessions(samples)
+  assert.equal(segs.length, 1)
+  assert.equal(segs[0].samples.length, 4, 'the flat afternoon readings are kept, not treated as a gap')
+})
+
+// --- the line is continuous across days, broken only at intraday gaps ----------------------------
+
+test('splitRuns joins across a day boundary — the frozen overnight is not a break', () => {
+  // Dense 30-min readings within each day (no intraday gap), so the ONLY large time jump is the
+  // overnight one — which, being a day boundary, must NOT split the line.
+  const twoDays = [
+    ist('2026-07-23T10:08:00+05:30', 1),
+    ist('2026-07-23T10:38:00+05:30', 2),
+    ist('2026-07-23T11:08:00+05:30', 3),
+    ist('2026-07-24T10:08:00+05:30', 3), // next day — a ~23h jump in time, but NOT a break
+    ist('2026-07-24T10:38:00+05:30', 4),
+    ist('2026-07-24T11:08:00+05:30', 5),
+  ]
+  assert.equal(splitRuns(twoDays).length, 1, 'a day boundary must not split the line')
+})
+
+test('splitRuns still breaks a genuine intraday fetch gap', () => {
+  const withHole = [
+    ist('2026-07-23T10:08:00+05:30', 1),
+    ist('2026-07-23T10:38:00+05:30', 2),
+    ist('2026-07-23T13:38:00+05:30', 3), // a 3h hole within the same session → break
+    ist('2026-07-23T14:08:00+05:30', 4),
+  ]
+  assert.equal(splitRuns(withHole).length, 2, 'a same-day missed cycle must break the line')
+})
+
+// --- the auto-fit log domain ---------------------------------------------------------------------
+
+test('autoLogDomain fits the ceiling to the book but never floors below 0.1× on an early blip', () => {
+  const segs = clipToSessions([
+    ist('2026-07-23T10:08:00+05:30', 0.00008), // first-hour near-zero — must NOT drag the floor down
+    ist('2026-07-23T10:38:00+05:30', 3),
+    ist('2026-07-23T17:12:00+05:30', 267),
+  ])
+  const [lo, hi] = autoLogDomain(segs)
+  assert.equal(lo, 0.1, 'a lone near-zero reading is pinned to the 0.1× floor, not made the axis floor')
+  assert.equal(hi, 300, 'the ceiling nice-fits the book max (267 → 300)')
+})
+
+test('autoLogDomain always brackets 1× so the reference is in frame and weak reads as weak', () => {
+  const weak = clipToSessions([
+    ist('2026-07-23T10:08:00+05:30', 0.2),
+    ist('2026-07-23T10:38:00+05:30', 0.5),
+    ist('2026-07-23T17:12:00+05:30', 0.9),
+  ])
+  const [lo, hi] = autoLogDomain(weak)
+  assert.ok(lo <= 1 && hi >= 1, `1× must sit inside [${lo}, ${hi}]`)
+})
+
+test('logTicks carries the two endpoints, 1×, and the interior decades', () => {
+  const ticks = logTicks([0.3, 300])
+  assert.ok(ticks.includes(0.3) && ticks.includes(300), 'endpoints are labelled')
+  assert.ok(ticks.includes(1), '1× is always a tick')
+  for (const d of [1, 10, 100]) assert.ok(ticks.includes(d), `decade ${d} present`)
+  assert.deepEqual([...ticks].sort((a, b) => a - b), ticks, 'ticks are ascending')
+})
+
+// --- the VIOLATION GUARD: the clip is safe, not lucky --------------------------------------------
+
+test('outOfSessionChanges: a clean, in-session-only book has no violations', () => {
+  const clean = [
+    ist('2026-07-23T00:03:00+05:30', null), // pre-bid null — no value, no change
+    ist('2026-07-23T10:08:00+05:30', 0.5),
+    ist('2026-07-23T17:12:00+05:30', 1.4),
+    ist('2026-07-23T17:42:00+05:30', 1.4), // post-close re-stamp, but the VALUE did not move
+  ]
+  assert.deepEqual(outOfSessionChanges(clean), [], 'nothing moved outside 10 AM–6 PM')
+})
+
+test('outOfSessionChanges: an injected 6:30 PM MOVE is caught (the guard would go red)', () => {
+  // Non-vacuity: prove the guard fires. If a future book ever settles after 6 PM, this is the signal
+  // to widen the window rather than let the chart silently truncate the closing reading.
+  const withLateMove = [
+    ist('2026-07-23T10:08:00+05:30', 0.5),
+    ist('2026-07-23T17:12:00+05:30', 1.4),
+    ist('2026-07-28T18:30:00+05:30', 99), // moved, after 6 PM → a violation
+  ]
+  const hits = outOfSessionChanges(withLateMove)
+  assert.equal(hits.length, 1, 'the out-of-session move must be detected')
+  assert.equal(hits[0].captured_at, '2026-07-28T18:30:00+05:30')
 })
