@@ -1,0 +1,13 @@
+{
+  "name": "IPO Advisor",
+  "short_name": "IPO Advisor",
+  "start_url": "/",
+  "theme_color": "#0f2a22",
+  "background_color": "#f8faf5",
+  "icons": [
+    { "src": "/assets/favicon.png", "sizes": "64x64", "type": "image/png" },
+    { "src": "/assets/icon.png", "sizes": "128x128", "type": "image/png" },
+    { "src": "/assets/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "/assets/icon-1024.png", "sizes": "1024x1024", "type": "image/png" }
+  ]
+}
