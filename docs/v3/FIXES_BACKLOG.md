@@ -356,3 +356,51 @@ existing formatter to reuse/lift rather than writing a fourth one — note it cu
 Pairs naturally with item 4 (UI copy pass) if that's done as one sweep.
 
 ---
+
+## 8. Close-day countdown rolls over to "23h left" after the 17:00 IST cutoff has passed
+
+**Status:** found, not yet fixed. **Highest user-impact item in this doc** — it actively tells the
+user they can still act when they cannot.
+
+**Symptom (observed live, 2026-08-03 at 17:22 IST):** the Live banner read
+
+> ⏱ **2 IPOs close today** — place bids before 17:00 IST · **23h 37m** left
+
+The 17:00 IST cutoff had passed 22 minutes earlier. Instead of saying bidding had closed, the
+countdown had silently rolled forward to *tomorrow's* 17:00 and offered a fresh ~24 hours. Both rows
+(MV Electrosystems, Juniper Green Energy) still showed `CLOSES TODAY`, one carrying an `APPLY`
+verdict at 94% — i.e. the app was recommending an action it implied there was a full day left to take.
+
+**Root cause:** [`closeCountdown`](../../src/ipo/apps/pwa/src/screens/Live.tsx:20) is written as a
+generic "time until the next occurrence of 17:00", not "time until *this book* closes":
+
+```ts
+const t = new Date(istNow)
+t.setHours(17, 0, 0, 0)
+if (t <= istNow) t.setDate(t.getDate() + 1)   // <-- rolls to tomorrow once 17:00 passes
+```
+
+That roll-forward is right for a recurring daily alarm and wrong here: these IPOs close *today*, so
+after 17:00 there is no next 17:00 for them. 17:22 → next-day 17:00 is 23h38m, exactly the number on
+screen. The countdown is also the only element that knows about 17:00 at all — the banner's
+`place bids before 17:00 IST` text is static, and the row filter driving it
+([`Live.tsx:219`](../../src/ipo/apps/pwa/src/screens/Live.tsx:219)) uses
+[`statusLabel`](../../src/ipo/apps/pwa/src/status.ts:17), whose `closesToday` is a pure **date**
+comparison (`+close === +t`) that stays true until midnight.
+
+**Deliberately NOT a bug in the engine.** `book_closed` is date-level by design (`asof_date >=
+close_date`), and `_CLOSE_EOD_HOUR = 18` is only a date-anchoring device — V3-7 established that the
+cutoff *hour* has zero effect on any feature or probability, and that finding stands. So verdicts are
+correct; the defect is confined to what the UI tells the user about time remaining. Any fix should
+stay on the display side and must not introduce an intraday input to scoring.
+
+**Fix direction (not started):** make the countdown close-day-aware rather than clock-generic —
+clamp at zero instead of rolling forward, and once past 17:00 IST on the close day switch the banner
+to a closed state ("bidding closed — verdict lands after the book settles" or similar) rather than
+showing a countdown at all. Decide alongside it whether the row chip should still read `CLOSES TODAY`
+after 17:00 or flip to something like `CLOSED TODAY` / `BIDDING CLOSED` — note `statusLabel` is
+shared (Live, History, alert relevance in `alerts.ts`), and its `live`/`closesToday` flags feed
+retention logic, so a change there needs checking against those consumers rather than being edited in
+place. Ties into item 2 (the 12h-IST convention) since this is another IST-clock surface.
+
+---
