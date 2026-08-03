@@ -273,3 +273,86 @@ spawns a fresh interpreter each cycle, and neither long-running unit (`ipo-vm-ap
 calls these functions.
 
 ---
+
+## 6. NSE holiday calendar expires 2026-12-31 — dated maintenance item, already flagged
+
+**Status:** open, **not yet due but on a hard clock**. Surfaced by the heartbeat during the item-5
+deploy (2026-08-03). Not a defect — the detector is working exactly as designed; this is the annual
+action that detector exists to demand.
+
+**Finding:** `NSE_TRADING_HOLIDAYS` ([`core/constants.py:46`](../../src/ipo/core/constants.py:46))
+covers **2024–2026 only**. `run_heartbeat.py` currently reports:
+
+```
+[STALE  ] holiday calendar - covered only through 2026; add the next year's NSE circular
+          (published each December)
+```
+
+The staleness check ([`review_due`](../../src/ipo/core/calendar.py:71)) fires once
+`today.year >= latest_covered_year()`, so it has been true since 2026 began — deliberately early, to
+give a full year of warning before the set actually runs out on **2027-01-01**.
+
+**Degradation if missed — silent, and already demonstrable.** `is_trading_day` treats "not in the
+set" as a trading day, so every unloaded 2027 holiday silently becomes a trading day. Verified today:
+
+```python
+is_trading_day(date(2027, 1, 26))  # Republic Day, a fixed-date NSE holiday
+# -> True   (wrong; will be False once the 2027 circular is loaded)
+```
+
+**Blast radius is small and the error direction is safe — worth knowing before anyone panics.** The
+only consumer is [`service/lifecycle.py:45`](../../src/ipo/service/lifecycle.py:45), which uses
+`next_trading_day` for the overdue-strand grace buffer (finding-④'s T+3 + 2 trading days). With a
+holiday missing, the buffer elapses in fewer real days, so the failure mode is a **premature/false
+"listing overdue" flag**, never a missed one. **The scoring path is unaffected** — verdict features
+are date-level (`book_closed = asof_date >= close_date`), not trading-day-level, so no probability or
+verdict can move. Nothing else in `src/` calls the trading-day helpers.
+
+**Fix (annual, ~10 minutes):** when NSE publishes the 2027 trading-holiday circular (each December),
+append the 2027 weekday holidays to `NSE_TRADING_HOLIDAYS` and update the `Covers 2024-2026` comment.
+Weekends are handled separately in `core/calendar.py`, so only weekday holidays need adding.
+
+**Explicitly NOT an issue (so nobody chases it next time):** `run_heartbeat.py` on the VM also prints
+`[MISSING]` for `vix.csv`, `nifty.csv` and `mainboard_ipos.csv`, and exits with
+`result: ERROR - a required artifact is MISSING`. That is expected on the VM: those are local
+backfill/calibration artifacts belonging to the operator's machine, and the VM's role is live ingest
+only. The heartbeat script is written for the local repo, not the data plane. Pre-existing and
+unrelated to any deploy.
+
+---
+
+## 7. App never shows the actual bidding open/close dates
+
+**Status:** found, not yet fixed. Data is present and correct — this is purely a display gap.
+
+**Finding:** the bidding window is one of the most basic facts about an IPO ("when can I apply?"),
+and the app never states it outright. `open_date`/`close_date` are fetched and typed
+([`api/types.ts:25`](../../src/ipo/apps/pwa/src/api/types.ts:25)) and are used heavily for *logic* —
+routing rows between Live/Upcoming/History, `book_closed`, sorting — but are almost never *rendered*:
+
+- **Detail screen — no dates at all.** `Detail.tsx` contains zero references to `open_date`,
+  `close_date`, or `listing_date`, and no date formatter. The header renders only
+  `{segment} · Issue {size} · Band {band}`
+  ([`Detail.tsx:336`](../../src/ipo/apps/pwa/src/screens/Detail.tsx:336)) — matching the live
+  screenshot: `mainboard · Issue — · Band ₹151–152`. The one screen dedicated to a single IPO never
+  says when its book opens or closes.
+- **Live / Upcoming — relative only, never absolute.** `opensLabel`
+  ([`Upcoming.tsx:20`](../../src/ipo/apps/pwa/src/screens/Upcoming.tsx:20)) renders `opens in 5d` /
+  `Open now` / `—`; Live's empty-state sentence uses `fmtOpen(nextUp.open_date)` for the *next* IPO
+  only. So a user can see "Open now" without ever learning the closing date — the single most
+  decision-relevant date, since the verdict itself only lands at close.
+- **Allotment — the sole place a real date appears:** `closed {fmtDate(row.close_date)}` +
+  `listed {fmtDate(...)}` ([`Allotment.tsx:54`](../../src/ipo/apps/pwa/src/screens/Allotment.tsx:54)),
+  i.e. only *after* the window has already passed and it's too late to act on.
+
+**Effect:** the app can tell a user an IPO is "Open now" and give it an APPLY verdict without ever
+telling them the deadline to act on it.
+
+**Fix direction (not started):** render the bidding window explicitly — at minimum on Detail (a
+"Bidding: 22 Jul – 24 Jul" line in the hero meta, alongside segment/issue/band), and ideally add the
+close date to Live rows so an open IPO always shows its deadline. `Allotment.tsx`'s `fmtDate` is the
+existing formatter to reuse/lift rather than writing a fourth one — note it currently uses `en-IN`
+`day/month`, and any new date/time rendering should also settle the 12h-IST convention in item 2.
+Pairs naturally with item 4 (UI copy pass) if that's done as one sweep.
+
+---
