@@ -340,6 +340,25 @@ def test_resolve_listings_stamps_date_even_without_bhavcopy() -> None:
     assert r.listing_open is None and r.listing_close is None
 
 
+def test_resolve_listings_logs_when_the_bhavcopy_has_no_row(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A readable bhavcopy with no row for the symbol must be LOUD, not silently skipped.
+
+    This half of the strand bug was the invisible one: the fetch succeeds, the parse succeeds, and
+    the price is simply never found — the old code passed over that without a single log line, so a
+    row could sit unpriced in "awaiting listing" indefinitely with nothing to show for it.
+    """
+    repo = _Repo([_awaiting_knack()])
+    with caplog.at_level(logging.WARNING, logger="ipo.data.ingest.live"):
+        resolve_listings(
+            cast(Repository, repo),
+            _client(None, past=[_KNACK_PAST], prices={"KNACK": None}),
+            clock=_CLOCK,
+        )
+    assert [r.message for r in caplog.records] == ["listing_price_row_absent"]
+
+
 def test_resolve_listings_skips_not_yet_listed() -> None:
     future = NsePastIssue(
         symbol="KNACK",
