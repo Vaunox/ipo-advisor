@@ -182,8 +182,8 @@ a technical name never reaches the render layer un-translated.
 
 ## 5. Listing-day price backfill only recognizes the `EQ` series — silently drops `BE`/`IV`/etc.
 
-**Status:** FIXED on branch `fix-listing-series-filter` — gate green, real-data proven, **not merged,
-not deployed to the VM**. One residual: ALPINETEX needs a manual repair (see "Residual" below).
+**Status:** ✅ **CLOSED 2026-08-03** — merged `f11d2d8`, pushed to `origin/main`, **deployed to the VM
+and live-proven in production**. ALPINETEX repaired manually. Zero stranded listings remain.
 
 **Finding:** [`parse_listing_prices`](../../src/ipo/data/sources/nse.py:300) matches a symbol's bhavcopy
 row only when `SctySrs == "EQ"`, returning `None` (not an error) for any other series. Confirmed
@@ -242,13 +242,29 @@ intact (INDOMIM → (700.0, 741.75), LCL → (461.0, 494.6)); absent symbol stil
 non-EQ series (parametrized `BE`/`IV`/`EQ`/`BZ`), the pre-2024 bhavcopy format, absent-symbol, the
 repeated-symbol tie-break (order-independent), bad-OHLC still raising, and the new log line.
 
-**Residual — ALPINETEX will NOT self-heal.** `resolve_listings` only retries an unpriced row for
-`PRICE_BACKFILL_DAYS = 10` after its listing date. As of 2026-08-03: XTRANET (4d) and CUBEINVIT (3d)
-are inside the window and resolve automatically on the first ingest cycle after deploy, but ALPINETEX
-(listed 2026-07-21, **13d**) is past it — `needs_resolution` returns `False`, so the fix never reaches
-it. It stays stranded as "listing outcome overdue — price never recorded" until repaired manually
-(its true values are known: open ₹105.00 / close ₹99.75). Needs an operator decision: one-off data
-repair on the VM store vs. a bounded one-time window widening vs. leave it honestly flagged.
+**Deployed + live-proven in production (2026-08-03).** Both files `scp`'d to `/opt/ipo` (md5-verified
+byte-identical), prior copies and `ipo_records.parquet` backed up on-box as `*.bak-preseriesfix`
+first. An ingest cycle was then triggered manually, and the two in-window strands **self-healed with
+no intervention** — exactly the predicted split:
+
+| Symbol | Age at deploy | Self-healed? | Result |
+|---|---|---|---|
+| XTRANET (`BE`) | 4d — inside window | ✅ automatic | 136.0 / 129.2 |
+| CUBEINVIT (`IV`) | 3d — inside window | ✅ automatic | 155.0 / 156.96 |
+| ALPINETEX (`BE`) | 13d — **past** `PRICE_BACKFILL_DAYS=10` | ❌ needed repair | 105.0 / 99.75 |
+
+**ALPINETEX repair (one-off, done).** `resolve_listings` only retries an unpriced row for
+`PRICE_BACKFILL_DAYS = 10` after its listing date, so `needs_resolution` returned `False` and the fix
+could never reach it. Repaired by fetching the price through the *fixed* `client.listing_prices` path
+on the box (NSE-authoritative, not a hand-typed number) and upserting via `ParquetRepository`, then
+re-reading from disk to confirm persistence. No code change, no window widening — the 10-day bound
+stays as-is, since with the parser fixed a genuine listing now resolves on day 0–1.
+
+**Final state — zero stranded listings.** Every record carrying a `listing_date` now carries prices;
+the project's own strand detector agrees: `run_heartbeat.py --data-dir data` →
+`[OK] Listing resolution - no stranded listings`. The four remaining price-less rows (`manipalhos`,
+`mvelectro`, `jnpr`, `ardee`) all have `listing_date = None` — genuinely not yet listed per NSE's own
+feed, correctly `pending` rather than stuck.
 
 **Deploy note:** `/opt/ipo` on the VM is not a git clone — deployment is `scp` of changed files (the
 DP-1 precedent). This fix touches two files (`src/ipo/data/sources/nse.py`,
