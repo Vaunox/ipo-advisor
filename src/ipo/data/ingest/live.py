@@ -255,6 +255,22 @@ def resolve_listings(
                         "error": str(exc),
                     },
                 )
+            else:
+                if prices is None:
+                    # The bhavcopy was fetched and parsed fine, but carries NO row for this
+                    # symbol. A different failure from "the file isn't published yet" (above),
+                    # and until now a completely silent one: the symbol-vs-series fix means this
+                    # can no longer be a series mismatch, so it is the honest "not traded on NSE
+                    # that day" case (BSE-only listing, or a debt issue settling outside the
+                    # cash-market file). Logged because an invisible dead-end is exactly what
+                    # stranded rows in "awaiting listing" unnoticed.
+                    _log.warning(
+                        "listing_price_row_absent",
+                        extra={
+                            "symbol": issue.symbol,
+                            "listing_date": issue.listing_date.isoformat(),
+                        },
+                    )
             if prices is not None:
                 update["listing_open"], update["listing_close"] = prices
         if not update:

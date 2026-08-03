@@ -1,0 +1,259 @@
+# Fixes backlog
+
+Running list of known issues to fix. Not a progress log (see `V3_PROGRESS.md` for shipped work) —
+these are open items. Append new ones below as they're found; update status in place once resolved
+and fold a summary into the progress log then.
+
+---
+
+## 1. Exclude InvIT/REIT from live scoring
+
+**Status:** decided (exclude) — not yet implemented.
+
+**Finding:** Cube Highways Trust (`cubeinvit`), a currently-open InvIT, renders `INSUFFICIENT_SIGNAL`
+("missing qib_sub") despite NSE returning real subscription data (Overall 9.35x). Root cause: NSE's
+official `ipo-active-category` response for this issue uses `Institutional Investors` (13.20x) /
+`Other Investors` (4.74x) / `Total` (9.35x) — not the equity-IPO categories `Qualified Institutional
+Buyers` / `Non Institutional Investors` / `Retail Individual Investors` that
+[`parse_subscription`](../../src/ipo/data/sources/nse.py:180) (and the duplicate predicate logic in
+[`recorder.py`](../../src/ipo/series/recorder.py:122)) match against. `qib`/`nii`/`retail` all parse
+to `None`; only `total` matches (it's a literal, category-agnostic label on every issue type) — hence
+Overall is populated but the three category fields are blank and the engine (whose one critical
+scoring feature is `qib_sub`) correctly abstains on that missing value.
+
+**Not a labeling quirk — a real regulatory difference.** Equity IPOs are governed by SEBI's ICDR
+Regulations, 2018 (QIB/NII/RII split). InvITs/REITs are governed by the separate SEBI (InvIT)/(REIT)
+Regulations, 2014, whose bidding categories are Institutional / Non-Institutional(Other) / Strategic
+Investors — there is no QIB bidding category for these instruments at all. (QIB *is* referenced in the
+InvIT/REIT rules, but only as an eligibility test for who may apply as a Strategic Investor — a
+pre-IPO allotment, not a public-bidding category — per SEBI's 2025 harmonization amendment.)
+
+**Scale — confirmed against NSE's own `public-past-issues?index=equities` feed** (the same endpoint
+this app's historical backfill uses), all tagged `segment=mainboard` by the current classifier:
+
+| Symbol | Name | Listed |
+|---|---|---|
+| IRBINVIT | IRB InvIT Fund | 2017-05-18 |
+| EMBASSY | Embassy Office Parks REIT | 2019-04-01 |
+| MINDSPACE | Mindspace Business Parks REIT | 2020-08-07 |
+| BIRET | Brookfield India Real Estate Trust | 2021-02-16 |
+| INDIGRID | India Grid Trust | 2021-05-10 |
+| PGINVIT | POWERGRID Infrastructure Investment Trust | 2021-05-14 |
+| NHIT | National Highways Infra Trust | 2022-10-28 |
+| NXST | Nexus Select Trust | 2023-05-19 |
+| BHINVIT | Bharat Highways InvIT | 2024-03-12 |
+| CAPINVIT | Capital Infra Trust | 2025-01-17 |
+| KRT | Knowledge Realty Trust | 2025-08-18 |
+| ANANTAM | Anantam Highways Trust | 2025-10-16 |
+| RIIT | Raajmarg Infra Investment Trust | 2026-03-24 |
+| CITIUSINVT | Citius Transnet Investment Trust | 2026-04-29 |
+| BAGMANE | Bagmane Prime Office REIT | 2026-05-14 |
+
+Plus **CUBEINVIT** (Cube Highways Trust), currently open, not yet in past-issues.
+
+Not rare: ~1–2/year 2017–2024, then 3 in 2025, already 4 in 2026 (Mar/Apr/May/current) — accelerating.
+
+There is already one precedent in this codebase for treating InvIT/REIT as excluded: the V3-8
+`lot_size` Chittorgarh cross-check explicitly excluded `BAGMANE`/`RIIT` as "trust units, not a
+like-for-like share lot" ([`V3_PROGRESS.md`](V3_PROGRESS.md), 2026-07-14 entry).
+
+**Decision:** exclude InvIT/REIT from live scoring for now, the same way SME is excluded today —
+rather than mapping `Institutional Investors` onto the `qib_sub` slot. That mapping would be a real
+modeling assumption (treating InvIT institutional demand as equivalent to equity-IPO QIB demand for a
+structurally different, yield-bearing instrument class) that hasn't been validated by the
+feature-earns-its-place gate, not a parsing fix.
+
+**Implementation note (not started):** SME exclusion is a one-line segment check
+(`if issue.segment != SEGMENT_MAINBOARD: continue` in
+[`build_live_records`](../../src/ipo/data/ingest/live.py:124)) because NSE's own feed flags SME via
+`securityType`/series. InvIT/REIT issues are **not** distinguished that way — `_segment_of_series`
+tags them `mainboard` like any equity IPO, so excluding them needs a different signal. Before
+implementing: check whether NSE's `ipo-current-issue`/`all-upcoming-issues`/`public-past-issues`
+payloads carry any field that cleanly flags InvIT/REIT (e.g. a distinct `series` value) rather than
+falling back to a symbol/name-pattern allowlist against the table above (fragile — breaks silently on
+the next new issue unless kept in sync).
+
+---
+
+## 2. Time format mixing — 12h IST vs 24h, inconsistent across the UI
+
+**Status:** found, not yet fixed.
+
+**Finding:** the standard everywhere ELSE in the app is 12-hour IST with AM/PM, explicitly pinned to
+`Asia/Kolkata` regardless of the host system's timezone: [`istTimeOf`](../../src/ipo/apps/pwa/src/status.ts:178)
+(`hour12: true`, `timeZone: 'Asia/Kolkata'`) is the shared formatter — used directly and as the
+default `fmt` for freshness displays ([`status.ts:196`](../../src/ipo/apps/pwa/src/status.ts:196)),
+and the same pattern is duplicated in [`Clock.tsx`](../../src/ipo/apps/pwa/src/components/Clock.tsx:8)
+(header clock widget), [`Settings.tsx`](../../src/ipo/apps/pwa/src/screens/Settings.tsx:54) (last-refresh
+time), and [`Allotment.tsx`](../../src/ipo/apps/pwa/src/screens/Allotment.tsx:16) (allotment dates).
+
+**The outlier:** [`SeriesChart.tsx:27-31`](../../src/ipo/apps/pwa/src/components/SeriesChart.tsx:27)
+(`fmtTime`, the Subscription Trend chart's x-axis labels — visible directly in the Detail screen,
+e.g. "22/07 00:21" / "24/07 17:54") is a standalone formatter that neither reuses `istTimeOf` nor
+matches its convention: it builds the string from raw `Date.getHours()`/`getMinutes()` — no AM/PM,
+so it reads 24-hour — **and** it never pins the timezone, so it silently uses the host system's local
+time rather than IST. In practice this likely renders correctly today only because the host is
+IST-set; on any non-IST system clock (or once the app runs somewhere else) it would show the wrong
+hour with no indication anything's off. Two bugs in one line: format inconsistency (visible) +
+missing timezone pin (latent).
+
+**Not in scope / ruled out:** [`notifications.ts:20-30`](../../src/ipo/apps/pwa/src/notifications.ts:20)
+(`inQuietHours`) also builds a 24-hour hour number via `hour12: false`, but it's never rendered to the
+user — it's purely an internal `hour >= 22 || hour < 8` comparison for suppressing notifications, so
+it's not part of this inconsistency and doesn't need to match the display convention.
+
+**Fix direction (not started):** rewrite `SeriesChart.tsx`'s `fmtTime` to route through (or mirror)
+`istTimeOf` — 12-hour, `Asia/Kolkata`-pinned — for both correctness (timezone) and consistency
+(format), keeping the existing `DD/MM` date prefix the chart also renders.
+
+---
+
+## 3. Broker cost assumptions — "Exchange + GST + SEBI (%)" shows 0, and a fixed default can never reach it
+
+**Status:** found, not yet fixed.
+
+**Symptom:** Settings → Broker cost assumptions shows `Exchange + GST + SEBI (%): 0`, alongside
+correct-looking `STT on sell (%): 0.1` and `DP charge (₹, flat): 15.34`.
+
+**The default in code is actually fine — this isn't it.** [`prefs.ts:49`](../../src/ipo/apps/pwa/src/state/prefs.ts:49)
+ships `DEFAULT_COSTS = { stt: 0.1, dp: 15.34, oth: 0.0036 }`, and the `oth` figure is derived and
+documented right above it: NSE cash-segment exchange transaction charge (0.00297%) + SEBI turnover
+fee (0.0001%), grossed up by 18% GST ≈ 0.0036%, "verified vs NSE/SEBI Oct-2024 rates." A prior default
+of 0.05% (a ~14x overstatement) was already caught and corrected to this value in commit `55e79fe`.
+So a genuinely fresh install would show `0.0036`, not `0` — the screenshot's `0` cannot come from
+`DEFAULT_COSTS` as it stands today.
+
+**Real root cause: persisted prefs never pick up a corrected default.** [`prefs.ts:65`](../../src/ipo/apps/pwa/src/state/prefs.ts:65)
+loads costs as `{ ...DEFAULT_COSTS, ...p.costs }` — once *any* `costs` object has ever been written to
+`localStorage` (by the user editing a field, or by an older build whose `DEFAULT_COSTS.oth` was `0`
+or some other stale figure before `55e79fe`), that persisted `oth` value overrides the shipped default
+**forever**, with no version tag and no migration path. Fixing the constant in code (as `55e79fe`
+correctly did) only helps installs that have never saved a `costs` object — anyone already past that
+point is silently stuck on whatever they had, and the UI gives no signal that the shown value is stale
+rather than intentional. This is a structural gap in `prefs.ts`'s load path, not specific to `oth` —
+the same silent-stick behavior would hit `stt`/`dp` too if their defaults are ever corrected next.
+
+**Effect:** "net-of-cost gains" in History silently understates true sell-side costs for any affected
+install (here, by omitting exchange+SEBI+GST entirely) — no error, no staleness indicator, looks like
+a deliberate zero.
+
+**Fix direction (not started):** give `Prefs`/`costs` a schema version (or per-field "never explicitly
+set by the user" sentinel) so a corrected `DEFAULT_COSTS` can override a stale persisted value instead
+of being permanently shadowed by it; migrate the current persisted state once. Simplest variant: bump
+a `costsVersion` alongside `costs` in `localStorage`, and re-seed from `DEFAULT_COSTS` whenever the
+stored version is behind the code's current one (an explicit user edit thereafter bumps it to match).
+
+---
+
+## 4. UI copy — internal/technical names leaking into user-facing text
+
+**Status:** found, not yet fixed. Scope needs a fuller copy audit; below are the concrete instances
+found so far, not a complete list.
+
+**Finding:** several verdict-facing strings are built by directly interpolating internal Python
+identifiers or raw statistical notation, rather than a human-readable gloss:
+
+- [`model/verdict.py:83`](../../src/ipo/model/verdict.py:83) —
+  `reason=f"INSUFFICIENT_SIGNAL: missing {', '.join(missing)}"`. `missing` is a list of raw
+  `IPOFeatures` attribute names ([`missing_critical`](../../src/ipo/model/verdict.py:27) does
+  `getattr(features, name, ...)` straight off `config.features.critical_features`), so this renders
+  verbatim as e.g. `"INSUFFICIENT_SIGNAL: missing qib_sub"` — an all-caps enum name plus a Python
+  snake_case field name, shown directly in Detail under the label "grounded reason"
+  ([`Detail.tsx:381-382`](../../src/ipo/apps/pwa/src/screens/Detail.tsx:381)). This is the exact
+  string seen live on Cube Highways Trust's INSUFF. card. A missing `book_closed` reads the same way
+  ("missing book_closed").
+- [`model/reason.py:29-45`](../../src/ipo/model/reason.py:29) — the scored-verdict "what drove this"
+  citations are built the same way: `f"GMP +{f.gmp_level:.0f}%"`, `f"QIB {f.qib_sub:.0f}×"`,
+  `f"regime {f.market_regime:+.2f}"`, etc. — raw factor names, some already given a friendlier gloss
+  elsewhere (the "Regime +0.3" factor duplicates what the reason-lead sentence already says in plain
+  English, e.g. "Supportive market backdrop") but still surfaces the bare technical label a second
+  time in the breakdown.
+- [`model/reason.py:83,87`](../../src/ipo/model/reason.py:83) — `f"P={probability:.0%}"` — statistical
+  notation ("P=75%") instead of plain English ("Probability: 75%").
+
+**Fix direction (not started):** this is a copy/UX pass, not a single-line fix — needs the operator's
+call on tone/wording throughout, plus a broader sweep of the rest of the UI (Live/Upcoming/Allotment/
+Settings screens) for the same pattern before calling it done. Suggested approach: a small
+name→human-label lookup (feature name → display name, e.g. `qib_sub` → "QIB subscription",
+`book_closed` → "bidding window") used by both the abstention-reason and reason-citation builders, so
+a technical name never reaches the render layer un-translated.
+
+---
+
+## 5. Listing-day price backfill only recognizes the `EQ` series — silently drops `BE`/`IV`/etc.
+
+**Status:** FIXED on branch `fix-listing-series-filter` — gate green, real-data proven, **not merged,
+not deployed to the VM**. One residual: ALPINETEX needs a manual repair (see "Residual" below).
+
+**Finding:** [`parse_listing_prices`](../../src/ipo/data/sources/nse.py:300) matches a symbol's bhavcopy
+row only when `SctySrs == "EQ"`, returning `None` (not an error) for any other series. Confirmed
+against real bhavcopy data pulled directly from NSE's archive for three currently-`awaiting`
+IPOs — every one of them has real, correct prices sitting in the file, just filed under a series
+this filter doesn't recognize:
+
+| Symbol | Listing date | Series in bhavcopy | Open / Close | Backfilled? |
+|---|---|---|---|---|
+| ALPINETEX | 2026-07-21 | `BE` | ₹105.00 / ₹99.75 | No |
+| XTRANET | 2026-07-30 | `BE` | ₹136.00 / ₹129.20 | No |
+| CUBEINVIT (Cube Highways Trust) | 2026-07-31 | `IV` | ₹155.00 / ₹156.96 | No |
+
+`BE` (NSE's trade-for-trade/no-margin segment, commonly used for a stock's first sessions after
+listing) and `IV` (InvIT/REIT trust units, which never trade as plain equity) are both real, common
+series — `BE` in particular looks like it may be the *norm* for a fresh debut rather than the
+exception, meaning this plausibly breaks listing-price backfill for most new IPOs, not a rare few.
+
+**Why this is worse than it looks — no error is ever raised.** [`resolve_listings`](../../src/ipo/data/ingest/live.py:202)
+only logs `listing_price_backfill_failed` on a `SourceError` (network/no-file-available). A row not
+matching due to series only returns `None` through the *normal* path — same as "not published yet" —
+so once the bhavcopy file itself becomes fetchable, these rows go **completely silent**: still
+retried every ~30 min ingest cycle forever, still failing, zero log line, zero signal anywhere except
+the derived "listing outcome overdue" badge once enough days pass (as first surfaced by ALPINETEX).
+`resolve_listings` also only ever checks the bhavcopy for the *exact* `listing_date` — never a later
+day — so even if a stock reclassifies to `EQ` on day 2+, this never gets a second chance to resolve.
+
+**Cube Highways Trust is doubly affected:** independent of the QIB/InvIT category gap (item 1, which
+keeps its verdict at `INSUFFICIENT_SIGNAL`), this series-filter gap independently keeps its listing
+price null too — two unrelated bugs landing on the same IPO.
+
+**Not a bug:** Manipal Health Enterprises (`MANIPALHOS`, book closed 2026-07-31) is genuinely not
+listed yet — NSE's own `public-past-issues` feed still reports `listing_date=None` for it. Nothing to
+fix there; it's correctly `pending`, not stuck.
+
+**Fix as built:** rather than widening the allowlist to `EQ`+`BE` (the same bug with a longer list —
+the next unseen series strands the next IPO), [`parse_listing_prices`](../../src/ipo/data/sources/nse.py:300)
+now matches on **symbol alone**. The series describes *how* an instrument trades, not *which*
+instrument it is, and the symbol already identifies the row — measured, a symbol is unique within a
+bhavcopy in practice (1 duplicate across 3,440 rows on a sampled day, a debt instrument under the
+N-series). Series survives only as a deterministic **tie-break** (`_SERIES_PREFERENCE = ("EQ", "BE")`,
+anything else sorts last, `min` keeps first-seen) so a repeated symbol always resolves the same way —
+it can no longer *exclude* a listing. `None` now means only "no row at all" (BSE-only listing, or a
+debt issue settling outside the cash-market file).
+
+**Logging fix (the silent half):** [`resolve_listings`](../../src/ipo/data/ingest/live.py:202) gained a
+`try/except/else` so the found-nothing path emits `listing_price_row_absent` (symbol + listing_date).
+Previously the `SourceError` branch logged `listing_price_backfill_failed` but a plain `None` return
+logged *nothing* — which is precisely why these rows sat unpriced for weeks with no trace. Bounded by
+the existing `PRICE_BACKFILL_DAYS`, so it can't spam indefinitely.
+
+**Proof:** gate green — ruff/black/mypy(91 files)/pytest **624 passed** (615 + 9 new). Verified
+against the three real, untouched bhavcopy files pulled from NSE's archive (not fixtures): ALPINETEX
+`BE` → (105.0, 99.75); XTRANET `BE` → (136.0, 129.2); CUBEINVIT `IV` → (155.0, 156.96); EQ regressions
+intact (INDOMIM → (700.0, 741.75), LCL → (461.0, 494.6)); absent symbol still `None`. New tests cover
+non-EQ series (parametrized `BE`/`IV`/`EQ`/`BZ`), the pre-2024 bhavcopy format, absent-symbol, the
+repeated-symbol tie-break (order-independent), bad-OHLC still raising, and the new log line.
+
+**Residual — ALPINETEX will NOT self-heal.** `resolve_listings` only retries an unpriced row for
+`PRICE_BACKFILL_DAYS = 10` after its listing date. As of 2026-08-03: XTRANET (4d) and CUBEINVIT (3d)
+are inside the window and resolve automatically on the first ingest cycle after deploy, but ALPINETEX
+(listed 2026-07-21, **13d**) is past it — `needs_resolution` returns `False`, so the fix never reaches
+it. It stays stranded as "listing outcome overdue — price never recorded" until repaired manually
+(its true values are known: open ₹105.00 / close ₹99.75). Needs an operator decision: one-off data
+repair on the VM store vs. a bounded one-time window widening vs. leave it honestly flagged.
+
+**Deploy note:** `/opt/ipo` on the VM is not a git clone — deployment is `scp` of changed files (the
+DP-1 precedent). This fix touches two files (`src/ipo/data/sources/nse.py`,
+`src/ipo/data/ingest/live.py`). No service restart needed: `ipo-ingest.service` is a oneshot that
+spawns a fresh interpreter each cycle, and neither long-running unit (`ipo-vm-api`, `ipo-telegram-bot`)
+calls these functions.
+
+---

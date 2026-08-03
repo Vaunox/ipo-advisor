@@ -86,6 +86,76 @@ def test_parse_listing_prices_unknown_columns_raise() -> None:
         parse_listing_prices("a,b,c\n1,2,3\n", "TATATECH")
 
 
+# Real captured UDiFF header + listing-day rows (NSE cash-market bhavcopy, 2026-07-21 / 07-31).
+# ALPINETEX debuted under BE and CUBEINVIT under IV — both were silently dropped by the old
+# EQ-only filter and stranded in "awaiting listing".
+_UDIFF_HEADER = (
+    "TradDt,BizDt,Sgmt,Src,FinInstrmTp,FinInstrmId,ISIN,TckrSymb,SctySrs,XpryDt,"
+    "FininstrmActlXpryDt,StrkPric,OptnTp,FinInstrmNm,OpnPric,HghPric,LwPric,ClsPric,LastPric,"
+    "PrvsClsgPric,UndrlygPric,SttlmPric,OpnIntrst,ChngInOpnIntrst,TtlTradgVol,TtlTrfVal,"
+    "TtlNbOfTxsExctd,SsnId,NewBrdLotQty,Rmks,Rsvd1,Rsvd2,Rsvd3,Rsvd4"
+)
+
+
+def _udiff_row(symbol: str, series: str, open_p: str, close_p: str) -> str:
+    return (
+        f"2026-07-21,2026-07-21,CM,NSE,STK,764187,INE1JCQ01037,{symbol},{series},,,,,"
+        f"{symbol} LIMITED,{open_p},{open_p},{close_p},{close_p},{close_p},{open_p},,{close_p},"
+        ",,657839,68585703.12,2884,F1,1,,,,,"
+    )
+
+
+def _udiff(*rows: str) -> str:
+    return "\n".join((_UDIFF_HEADER, *rows)) + "\n"
+
+
+@pytest.mark.parametrize(
+    ("series", "symbol"),
+    [("BE", "ALPINETEX"), ("IV", "CUBEINVIT"), ("EQ", "INDOMIM"), ("BZ", "SOMEOTHER")],
+)
+def test_parse_listing_prices_accepts_any_series(series: str, symbol: str) -> None:
+    """A listing is matched by SYMBOL — the trading series must never exclude it."""
+    csv_text = _udiff(_udiff_row(symbol, series, "105.00", "99.75"))
+    assert parse_listing_prices(csv_text, symbol) == (105.0, 99.75)
+
+
+def test_parse_listing_prices_old_format_accepts_non_eq_series() -> None:
+    """The same symbol-not-series rule holds for the pre-2024 bhavcopy format."""
+    csv_text = (
+        "SYMBOL,SERIES,OPEN,HIGH,LOW,CLOSE,LAST,PREVCLOSE,TOTTRDQTY,TOTTRDVAL,TIMESTAMP,"
+        "TOTALTRADES,ISIN,\n"
+        "OLDLISTING,BE,250,260,240,262.42,262,250,100,200,30-NOV-2023,10,INE000A01011,\n"
+    )
+    assert parse_listing_prices(csv_text, "OLDLISTING") == (250.0, 262.42)
+
+
+def test_parse_listing_prices_absent_symbol_is_none() -> None:
+    """No row at all stays ``None`` — the honest "not traded on NSE that day" case."""
+    csv_text = _udiff(_udiff_row("SOMETHINGELSE", "EQ", "10.00", "11.00"))
+    assert parse_listing_prices(csv_text, "ALPINETEX") is None
+
+
+def test_parse_listing_prices_repeated_symbol_is_deterministic() -> None:
+    """A repeated symbol resolves by preference (EQ first), independent of file order."""
+    be_first = _udiff(
+        _udiff_row("DUPE", "BE", "1.00", "2.00"),
+        _udiff_row("DUPE", "EQ", "10.00", "20.00"),
+    )
+    eq_first = _udiff(
+        _udiff_row("DUPE", "EQ", "10.00", "20.00"),
+        _udiff_row("DUPE", "BE", "1.00", "2.00"),
+    )
+    assert parse_listing_prices(be_first, "DUPE") == (10.0, 20.0)
+    assert parse_listing_prices(eq_first, "DUPE") == (10.0, 20.0)
+
+
+def test_parse_listing_prices_bad_ohlc_still_raises() -> None:
+    """A matched row with unparseable prices remains a loud SourceError, not a silent None."""
+    csv_text = _udiff(_udiff_row("BADROW", "BE", "not-a-number", "99.75"))
+    with pytest.raises(SourceError):
+        parse_listing_prices(csv_text, "BADROW")
+
+
 def test_mainboard_since_filters_segment_and_date() -> None:
     raw = _raw((_FIX / "nse_past_issues.json").read_text(encoding="utf-8"))
     issues = parse_past_issues(raw)

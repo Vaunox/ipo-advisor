@@ -297,10 +297,35 @@ def parse_upcoming_issues(raw: RawResponse) -> list[NseCurrentIssue]:
     return issues
 
 
+# Which series wins when one symbol somehow carries more than one bhavcopy row. This is a
+# tie-breaker, NOT a filter — see ``parse_listing_prices``: a series outside this tuple is still
+# accepted, it just sorts last, so the pick stays deterministic without ever excluding a listing.
+_SERIES_PREFERENCE = ("EQ", "BE")
+
+
+def _series_rank(series: str) -> int:
+    """Rank a bhavcopy series for the multi-row tie-break (unlisted series sort last, stably)."""
+    try:
+        return _SERIES_PREFERENCE.index(series)
+    except ValueError:
+        return len(_SERIES_PREFERENCE)
+
+
 def parse_listing_prices(raw_csv: str, symbol: str) -> tuple[float, float] | None:
     """Extract (open, close) for ``symbol`` from a bhavcopy CSV (old or UDiFF format).
 
-    Returns ``None`` if the symbol's EQ row is absent (e.g. listed only on BSE).
+    Matched by SYMBOL, deliberately NOT by trading series. A debut is routinely filed under a series
+    other than ``EQ``: ``BE`` (trade-for-trade, standard for many stocks' first sessions) and ``IV``
+    (InvIT/REIT trust units) both appear on real listing days — measured, ~1 in 5 recent mainboard
+    listings were non-EQ. The old ``series == "EQ"`` filter dropped exactly those, and dropped them
+    *silently* (a plain ``None``, indistinguishable from "not on NSE"), stranding the IPO in
+    "awaiting listing" forever. The series says HOW an instrument trades, not WHICH instrument it
+    is; the symbol already identifies the row — a symbol is unique within a bhavcopy in practice
+    (1 duplicate across 3,440 rows on a sampled day, a debt instrument under the N-series).
+
+    Returns ``None`` only when the symbol has no row at all — genuinely not traded on NSE that day
+    (listed BSE-only, or a debt issue that settles outside the cash-market file). The caller logs
+    that case rather than passing over it in silence.
     """
     reader = csv.DictReader(io.StringIO(raw_csv))
     fields = {f.strip() for f in (reader.fieldnames or [])}
@@ -312,13 +337,15 @@ def parse_listing_prices(raw_csv: str, symbol: str) -> tuple[float, float] | Non
     else:
         raise SourceError("nse: unrecognized bhavcopy columns (source drift?)")
 
-    for row in reader:
-        if row.get(sym_c, "").strip() == symbol and row.get(ser_c, "").strip() == "EQ":
-            try:
-                return float(row[open_c]), float(row[close_c])
-            except (ValueError, KeyError) as exc:
-                raise SourceError(f"nse: bad bhavcopy OHLC for {symbol}") from exc
-    return None
+    matches = [row for row in reader if row.get(sym_c, "").strip() == symbol]
+    if not matches:
+        return None
+    # `min` keeps the first row among equal ranks, so a repeated symbol resolves the same way twice.
+    row = min(matches, key=lambda r: _series_rank(r.get(ser_c, "").strip()))
+    try:
+        return float(row[open_c]), float(row[close_c])
+    except (ValueError, KeyError) as exc:
+        raise SourceError(f"nse: bad bhavcopy OHLC for {symbol}") from exc
 
 
 def _unzip_single_csv(payload: bytes) -> str:
