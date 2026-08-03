@@ -4,6 +4,24 @@ Running list of known issues to fix. Not a progress log (see `V3_PROGRESS.md` fo
 these are open items. Append new ones below as they're found; update status in place once resolved
 and fold a summary into the progress log then.
 
+## Index
+
+| # | Item | Status |
+|---|---|---|
+| 1 | Exclude InvIT/REIT from live scoring | decided, not implemented |
+| 2 | Time format mixing — 12h IST vs 24h | open → fold into **10** |
+| 3 | Broker cost defaults can't reach a persisted install | open |
+| 4 | Technical names leaking into user-facing text | open → fold into **10** |
+| 5 | Listing prices dropped for non-`EQ` series | ✅ **closed** — merged + deployed 2026-08-03 |
+| 6 | NSE holiday calendar expires 2026-12-31 | open, dated (act each December) |
+| 7 | Bidding open/close dates never shown | open → fold into **10** |
+| 8 | Close-day countdown rolls to "23h left" after 17:00 | open — **highest user impact** |
+| 9 | Upcoming anchor day: `disclosed` (9a) + calendar-day bug (9b) | open — 9a → **10**, 9b functional |
+| 10 | Full UI text & wording sweep | open — **do last** (absorbs 2, 4, 7, 9a) |
+
+Suggested order: functional first (**8** → **9b** → **1** → **3**), then **10** as the consolidating
+copy pass, with **6** on its own December clock.
+
 ---
 
 ## 1. Exclude InvIT/REIT from live scoring
@@ -462,5 +480,55 @@ on this screen is honest degradation by design, not missing data. Live NSE inges
 feed for anchor quality, valuation or OFS, so those stay `None` deliberately — see the
 [`live.py`](../../src/ipo/data/ingest/live.py:1) module docstring. They populate only for
 backfilled/enhanced historical records.
+
+---
+
+## 10. Full UI text & wording sweep — DO THIS LAST
+
+**Status:** open. **Deliberately sequenced last** — this is the consolidating pass, and it should run
+only after the functional items land, because several of them change what the UI needs to say.
+
+**Why last, concretely.** Item 8 introduces a new closed/expired banner state, item 9b may move the
+anchor day to a served field, item 7 adds date lines that don't exist yet, and item 1 changes what an
+InvIT/REIT row displays. Doing the copy pass first would mean rewriting the same strings twice, and
+worse, wording a state that is about to change. Fix behaviour → then make it read well.
+
+**Absorbs these already-logged display items** — do them inside this sweep rather than piecemeal, so
+the whole app ends up in one voice:
+
+| Item | What it covers |
+|---|---|
+| **2** | 12h-IST time format; `SeriesChart.tsx` 24h + missing timezone pin |
+| **4** | Technical names leaking into text (`INSUFFICIENT_SIGNAL: missing qib_sub`, `P=75%`, raw factor names) |
+| **7** | Bidding open/close dates never rendered |
+| **9a** | Anchor day shown as `disclosed` instead of a date; `opensLabel` likewise |
+
+**Additional candidates found in a first scan** (not exhaustive — the sweep should re-scan; 23 files
+across `screens/` + `components/`):
+
+- **Column headers read as internal vocabulary**: `Grounded reason`
+  ([`Live.tsx:256`](../../src/ipo/apps/pwa/src/screens/Live.tsx:256)), `Structure preview` /
+  `Valuation` ([`Upcoming.tsx:86`](../../src/ipo/apps/pwa/src/screens/Upcoming.tsx:86)), `Prob.`
+  ([`Live.tsx:254`](../../src/ipo/apps/pwa/src/screens/Live.tsx:254) — abbreviated). Rendered
+  uppercase by `.lhead` CSS, which amplifies the jargon feel.
+- **Truncated verdict label** `INSUFF.`
+  ([`Detail.tsx:14`](../../src/ipo/apps/pwa/src/screens/Detail.tsx:14) and `:331`) — an abbreviation
+  of an internal enum, shown as a headline badge.
+- **Sidebar engine status is engineering-facing**: `Engine online` /
+  `calibrator · gate passed` / `recalibrated 8×`
+  ([`Sidebar.tsx:68-72`](../../src/ipo/apps/pwa/src/components/Sidebar.tsx:68)) — accurate, but
+  written for whoever built the calibrator.
+- **`RELIABILITY GATE PASSED`** badge ([`Detail.tsx:343`](../../src/ipo/apps/pwa/src/screens/Detail.tsx:343))
+  — its tooltip is genuinely good plain English; the badge itself isn't.
+- Sweep should also cover empty states, tooltips, and error/degraded copy, which weren't scanned here.
+
+**Guardrails for whoever does it.** (1) **Copy-only** — this must not change behaviour, thresholds, or
+which state is shown; if a wording change seems to require a logic change, that's a separate item.
+(2) **Do not soften honest uncertainty.** Several of these strings are deliberately blunt about what
+the app does and doesn't know — the abstention text, the "no number until the gate passes" rule, the
+`—` for absent fields. Make them *plainer*, never vaguer or more confident; the honesty is the
+product. (3) Verdict words `APPLY`/`MARGINAL`/`SKIP` are the product's vocabulary — likely keep.
+(4) Tone/wording is the operator's call, so agree the voice on a couple of examples before rewriting
+23 files.
 
 ---
