@@ -404,3 +404,63 @@ retention logic, so a change there needs checking against those consumers rather
 place. Ties into item 2 (the 12h-IST convention) since this is another IST-clock surface.
 
 ---
+
+## 9. Upcoming: anchor day shows "disclosed" instead of the date — and is computed on calendar days
+
+**Status:** found, not yet fixed. **Two defects in one function** — the reported display gap, plus a
+correctness bug found while diagnosing it.
+
+### 9a — reported: the anchor date is never shown
+
+Observed live (2026-08-03): Upcoming's anchor column reads `anchor day: disclosed` for MV
+Electrosystems and Juniper Green, and `anchor day: TOMORROW ★` for Ardee — never an actual date.
+[`anchorLabel`](../../src/ipo/apps/pwa/src/screens/Upcoming.tsx:30) only ever emits relative/state
+words:
+
+```ts
+if (days === 1) return { text: 'TOMORROW ★', ... }
+if (days > 1)   return { text: `in ${days}d`, ... }
+return { text: 'disclosed', ... }        // <-- any anchor day at/before today
+```
+
+So once the anchor day arrives or passes it collapses to the state word `disclosed`, and the date is
+gone. Same root pattern as **item 7** — `opensLabel` on the same screen is identical (`opens in 2d` /
+`Open now` / `—`, never a date), so the Upcoming *calendar* screen shows no calendar dates at all.
+Should be fixed together with item 7 as one pass.
+
+### 9b — found while diagnosing: anchor day uses calendar days, contradicting its own comment
+
+[`Upcoming.tsx:29-32`](../../src/ipo/apps/pwa/src/screens/Upcoming.tsx:29):
+
+```ts
+// Anchor allotment is disclosed ~1 trading day before the issue opens.
+const anchor = new Date(+midnight(row.open_date) - DAY)   // <-- 1 CALENDAR day
+```
+
+The comment says *trading* day; the code subtracts one *calendar* day. Verified:
+
+| Open date | Computed anchor day | Correct? |
+|---|---|---|
+| Wed 2026-08-05 | Tue 2026-08-04 | ✅ |
+| **Mon 2026-08-10** | **Sun 2026-08-09** | ❌ non-trading day (should be Fri 08-07) |
+
+A Monday open is common, so this recurs; NSE holidays are ignored entirely too, so the error can run
+1–3 days. It also drives the starred `TOMORROW ★` call-to-attention, meaning the app can point at a
+Sunday, or say "TOMORROW" on the wrong day.
+
+**Constraint worth knowing before fixing:** the frontend has **no** trading-day or holiday awareness
+— `NSE_TRADING_HOLIDAYS` and the `is_trading_day`/`next_trading_day` helpers are Python-only
+([`core/constants.py`](../../src/ipo/core/constants.py:46), [`core/calendar.py`](../../src/ipo/core/calendar.py:23)),
+with nothing equivalent in TS (grep-confirmed). So a correct fix needs either the anchor day computed
+server-side and served as a field, or the trading-day/holiday set exposed to the client — not a
+one-line edit. Serving it computed is likely cleaner: it reuses the already-tested Python calendar,
+keeps one holiday source of truth, and avoids a second calendar drifting from the first. Note this
+also inherits **item 6** (the holiday set expiring after 2026).
+
+**Not a defect (so it isn't chased):** the `—` in STRUCTURE PREVIEW, VALUATION, and `mainboard · —`
+on this screen is honest degradation by design, not missing data. Live NSE ingest has no official
+feed for anchor quality, valuation or OFS, so those stay `None` deliberately — see the
+[`live.py`](../../src/ipo/data/ingest/live.py:1) module docstring. They populate only for
+backfilled/enhanced historical records.
+
+---
