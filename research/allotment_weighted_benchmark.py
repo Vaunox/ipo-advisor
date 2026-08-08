@@ -144,6 +144,14 @@ def _weighted_mean(rows: list[AllotmentRow], value_of: Callable[[AllotmentRow], 
     return sum(r.p_allot * value_of(r) for r in rows if r.p_allot is not None) / total_p
 
 
+def _per_attempt_mean(rows: list[AllotmentRow], value_of: Callable[[AllotmentRow], float]) -> float:
+    """Sum(p_allot * value) / N — the MONEY lens (per application, not per allotted lot)."""
+    n = len(rows)
+    if n == 0:
+        return 0.0
+    return sum(p * value_of(r) for r in rows if (p := r.p_allot) is not None) / n
+
+
 def kish_ess(weights: list[float]) -> float:
     """Kish effective sample size: (sum w)^2 / sum(w^2). 0 if no weight."""
     total = sum(weights)
@@ -212,6 +220,7 @@ class StrategyPanel:
     weighted_net_per_lot_ci: tuple[float, float]
     weighted_gross_per_lot: float
     per_attempt_net: float
+    per_attempt_net_ci: tuple[float, float]
     per_attempt_gross: float
     n_losers: int
     avg_loss_net_weighted: float | None
@@ -248,15 +257,14 @@ def compute_panel(name: str, rows: list[AllotmentRow]) -> StrategyPanel:
     rate_ci = bootstrap_ci(used, _weighted_positive_rate)
     net_ci = bootstrap_ci(used, lambda rs: _weighted_mean(rs, lambda r: r.net_return))
 
-    per_attempt_net = (
-        sum(p * r.net_return for r in used if (p := r.p_allot) is not None) / n_used
-        if n_used
-        else 0.0
-    )
-    per_attempt_gross = (
-        sum(p * r.gross_return for r in used if (p := r.p_allot) is not None) / n_used
-        if n_used
-        else 0.0
+    # MONEY lens — per application attempt, N in the denominator (not just the allotted subset).
+    # Bootstrap resamples `used` at fixed size len(used), so N stays constant across resamples,
+    # matching the point estimate's denominator exactly (an IPO simply contributes 0 to the sum
+    # when p_allot is None on a given resample draw, never shrinking N).
+    per_attempt_net = _per_attempt_mean(used, lambda r: r.net_return)
+    per_attempt_gross = _per_attempt_mean(used, lambda r: r.gross_return)
+    per_attempt_net_ci = bootstrap_ci(
+        used, lambda rs: _per_attempt_mean(rs, lambda r: r.net_return)
     )
 
     sens_weights = [r.p_allot_alt for r in used if r.p_allot_alt is not None]
@@ -289,6 +297,7 @@ def compute_panel(name: str, rows: list[AllotmentRow]) -> StrategyPanel:
         weighted_net_per_lot_ci=net_ci,
         weighted_gross_per_lot=w_gross,
         per_attempt_net=per_attempt_net,
+        per_attempt_net_ci=per_attempt_net_ci,
         per_attempt_gross=per_attempt_gross,
         n_losers=len(losers),
         avg_loss_net_weighted=weighted_loss_net,
@@ -388,15 +397,18 @@ def print_panel(p: StrategyPanel) -> None:
         f"IPOs carrying 50% of weight: {p.n_half_weight}"
     )
     print(
-        f"  Allotment-weighted realized positive rate: "
-        f"{_pct(p.weighted_rate)} {_ci(p.weighted_rate_ci)}"
+        f"  [QUALITY] Allotment-weighted realized positive rate: "
+        f"{_pct(p.weighted_rate)} {_ci(p.weighted_rate_ci)}  (ESS={p.ess:.1f})"
     )
     print(
-        f"  Allotment-weighted mean NET return/lot:   "
-        f"{_pct(p.weighted_net_per_lot)} {_ci(p.weighted_net_per_lot_ci)}"
+        f"  [QUALITY] Allotment-weighted mean NET return/lot:   "
+        f"{_pct(p.weighted_net_per_lot)} {_ci(p.weighted_net_per_lot_ci)}  (ESS={p.ess:.1f})"
     )
     print(f"  Allotment-weighted mean GROSS return/lot: {_pct(p.weighted_gross_per_lot)}")
-    print(f"  Realized net return / application attempt:   {_pct(p.per_attempt_net)}")
+    print(
+        f"  [MONEY] Realized net return / application attempt:   "
+        f"{_pct(p.per_attempt_net)} {_ci(p.per_attempt_net_ci)}  (ESS={p.ess:.1f})"
+    )
     print(f"  Realized gross return / application attempt: {_pct(p.per_attempt_gross)}")
     loss_net = _pct(p.avg_loss_net_weighted) if p.avg_loss_net_weighted is not None else "n/a"
     loss_gross = _pct(p.avg_loss_gross_weighted) if p.avg_loss_gross_weighted is not None else "n/a"

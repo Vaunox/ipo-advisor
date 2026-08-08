@@ -94,20 +94,20 @@ artifact of the base proxy choice, **never presented as more correct** (n=2, not
 *N used = N selected minus missing-`retail_sub` exclusions (0 for every strategy here). Equal-
 weighted rate is the §4.2-style anchor (Wilson CI). All bootstrap CIs: 2000 resamples, seed
 20260805, IPO-level resampling with replacement — rerunning the script reproduces every number
-below exactly.*
+below exactly. Column headers carry each strategy's ESS (Kish effective sample size) so no weighted
+figure below is read without seeing how thin the effective sample behind it actually is.*
 
-| Metric | Model APPLY | Apply-to-all | QIB > 1× | Top-N-by-QIB |
+| Metric | Model APPLY (ESS=75.1) | Apply-to-all (ESS=142.8) | QIB > 1× (ESS=141.1) | Top-N-by-QIB (ESS=70.9) |
 |---|---:|---:|---:|---:|
 | N selected / used | 191 / 191 | 298 / 298 | 296 / 296 | 191 / 191 |
 | **Equal-weighted rate (anchor)** | 84.8% [79.0,89.2] | 69.8% [64.4,74.7] | 69.9% [64.5,74.9] | 85.3% [79.6,89.7] |
 | Gettability: Σp_allot | 26.35 | 101.29 | 99.29 | 29.19 |
 | Gettability: mean p_allot | 0.138 | 0.340 | 0.335 | 0.153 |
-| **Effective N (Kish ESS)** | 75.1 | 142.8 | 141.1 | 70.9 |
 | IPOs carrying 50% of Σp_allot | 28 of 191 | 52 of 298 | 52 of 296 | 25 of 191 |
-| **Allotment-weighted realized rate (net)** | **81.5% [71.4,89.6]** | **52.7% [44.7,61.1]** | **52.8% [44.7,61.4]** | **79.3% [68.7,89.4]** |
+| **[QUALITY] Allotment-weighted realized rate (net)** | **81.5% [71.4,89.6]** | **52.7% [44.7,61.1]** | **52.8% [44.7,61.4]** | **79.3% [68.7,89.4]** |
 | Allotment-weighted mean net return/lot | 19.1% [15.2,23.3] | 5.0% [3.0,7.2] | 4.7% [2.8,6.7] | 17.1% [13.1,21.4] |
 | Allotment-weighted mean gross return/lot | 19.3% | 5.2% | 5.0% | 17.3% |
-| Realized net return / application attempt | 2.6% | 1.7% | 1.6% | 2.6% |
+| **[MONEY] Realized net return / application attempt** | **2.6% [2.0,3.3]** | **1.7% [1.0,2.4]** | **1.6% [0.9,2.3]** | **2.6% [2.0,3.3]** |
 | Realized gross return / application attempt | 2.7% | 1.8% | 1.7% | 2.6% |
 | Losers (of N used) | 29 | 90 | 89 | 28 |
 | Weighted avg net loss (among losers) | -6.5% | -5.8% | -5.9% | -7.3% |
@@ -115,6 +115,17 @@ below exactly.*
 | **[k=1.7 sensitivity] Σp_allot** | 42.45 | 132.63 | 130.63 | 45.53 |
 | [k=1.7] weighted realized rate | 81.6% | 54.9% | 55.0% | 80.1% |
 | [k=1.7] weighted net return/lot | 19.4% | 6.0% | 5.8% | 17.9% |
+
+**Reading the CIs on the two headline rows — this is the finding, read literally, not by eye:**
+- **QUALITY row (realized positive rate):** Model 81.5% [71.4,89.6] vs Apply-to-all 52.7%
+  [44.7,61.1] — **CIs do not overlap at all**. A real, large separation.
+- **MONEY row (net return per application attempt):** Model 2.6% [2.0,3.3] vs Apply-to-all 1.7%
+  [1.0,2.4] — the two CIs overlap narrowly (2.0-2.4%), but each point estimate sits outside the
+  other's band (2.6% is above Apply-to-all's 2.4% ceiling; 1.7% is below Model's 2.0% floor). Same
+  pattern vs QIB>1× (1.6% [0.9,2.3]). **Real, but modest** — call it ~0.9-1.0pp, not the 29pp the
+  quality row shows.
+- **Model vs Top-N-by-QIB, MONEY row: 2.6% [2.0,3.3] vs 2.6% [2.0,3.3] — identical to the decimal,
+  identical CI.** This is a tie by any reading, not a near-tie.
 
 **Reading the effective-N column (requested addition 1).** The under-subscribed IPOs (37/298,
 `p_allot=1.0`) dominate the unselective strategies' weighted average: Apply-to-all's 298 IPOs carry
@@ -125,23 +136,45 @@ rest on a handful of IPOs (the smallest ESS, 70.9, is still a fifth of its N), b
 strategies' realized numbers are genuinely thinner than their N=191 suggests — worth reading the CIs
 literally rather than the point estimate alone.
 
-## 6. What this actually shows
+## 6. What this actually shows — two lenses, not one
 
-- **Selectivity survives allotment-weighting — and the gap is *wider* in realized terms than
-  equal-weighted, not narrower.** Equal-weighted, selective beats unselective by ~15pp (85% vs
-  70%). Allotment-weighted, the *realized* gap is ~27-29pp (81-79% vs 53%) — because the
-  unselective strategies' equal-weighted rate is propped up by winners they rarely actually get,
-  while their real experience is dominated by the near-fully-allotted duds. The winner's-curse
-  correction hits "apply to everything" and "QIB>1×" (barely a filter — 296 of 298 pass) far harder
-  than it hits genuine selection.
-- **Model still ties the equal-selectivity QIB rule — the tie survives re-weighting.** Realized
-  positive rate: 81.5% vs 79.3% (overlapping CIs). Realized return per application attempt: **2.6%
-  vs 2.6%, identical to one decimal.** §4.2's finding — "the model's edge is calibration, not
-  precision" — holds under the allotment-weighted lens too, not just the equal-weighted one.
-- **Costs matter more than they look on paper.** Gross vs net per-lot returns differ by only
-  ~0.2-0.3pp for the selective strategies, but for the unselective ones gross-to-net erodes a
-  larger *relative* share of a much thinner margin (Apply-to-all: 5.2%→5.0% gross-to-net on already
-  the smallest per-lot return of the four).
+There are two different questions in this benchmark, and they give two different-sized answers.
+Both are reported with equal prominence below — neither is the headline on its own.
+
+**Lens 1 — QUALITY: of the lots you actually get allotted, how often do they list positive?**
+Selectivity's edge here is large and clearly outside the noise: Model 81.5% [71.4,89.6] and
+Top-N-by-QIB 79.3% [68.7,89.4] vs Apply-to-all 52.7% [44.7,61.1] and QIB>1× 52.8% [44.7,61.4] — a
+~27-29pp gap, non-overlapping CIs. Selectivity concentrates what you win into IPOs that turn out to
+list positive far more often than an unselective strategy's realized (not equal-weighted) mix does.
+
+**Lens 2 — MONEY: how much do you actually make per application, in expectation?** Here the edge is
+real but modest: Model 2.6% [2.0,3.3] and Top-N-by-QIB 2.6% [2.0,3.3] vs Apply-to-all 1.7% [1.0,2.4]
+and QIB>1× 1.6% [0.9,2.3] — roughly **0.9-1.0 percentage points**, not 27-29. The two strategies'
+CIs overlap at the margins, but each point estimate sits outside the other's band, so this is a
+real, if modest, edge — not nothing, and not the size Lens 1 suggests either.
+
+**Why the two lenses disagree — the same allotment mechanic that makes selectivity look great on
+Lens 1 caps how much it can show up on Lens 2.** The very reason apply-to-all's *quality* looks so
+bad realized (its winners rarely get allotted at all) is also why a hit-rate difference doesn't
+translate one-for-one into a return difference: the small `p_allot` on winning IPOs limits how much
+euro/rupee weight ANY strategy's wins can carry, selective or not. A strategy that only improves
+which duds you avoid, without also getting a bigger allotment on its winners, gains a lot on Lens 1
+and comparatively little on Lens 2.
+
+**The explicit conclusion: allotment-weighting improves what you're allotted, not primarily what
+you earn — and the model-vs-QIB-rule tie holds on the lens that matters for "should I use the
+model."** Model ties Top-N-by-QIB exactly on the money lens (2.6% vs 2.6%, identical CI [2.0,3.3]
+both) and is statistically indistinguishable on the quality lens too (overlapping CIs, 81.5% vs
+79.3%). §4.2's finding stands, sharpened rather than overturned: **the model's value is calibration
+and honest abstention (knowing when NOT to say APPLY), not incremental return over a simple QIB
+threshold** — this benchmark does not find a returns edge for the model over the QIB rule on either
+lens. Its edge over *unselective* baselines (apply-to-all, QIB>1x) is real on both lenses, large on
+quality and modest-but-real on money.
+
+**Costs, secondary observation.** Gross vs net per-lot returns differ by only ~0.2-0.3pp for the
+selective strategies, but for the unselective ones gross-to-net erodes a larger *relative* share of
+a much thinner margin (Apply-to-all: 5.2%→5.0% gross-to-net on already the smallest per-lot return
+of the four).
 
 ## 7. Paired disagreement — model APPLY vs top-N-by-QIB (requested addition 2)
 
@@ -173,6 +206,11 @@ odds — i.e., on this thin slice, the QIB rule's extra picks over the model ten
 but weak/negative payers. **At n=5 per side this is not evidence of a real edge — it is exactly
 "the tie holds, and here is what a peek under it looks like."** The equal-weighted tie from §4.2 is
 not contradicted; this is far too small a slice to overturn it.
+
+**Watch-item:** re-run this specific view as the v3-DP forward recorder banks more IPOs. n=5 per
+side is what's available today; it is not large enough to confirm or rule out a real effect, only
+to note the direction. This is the one place in the report where more data (not a different method)
+would change how much weight the result deserves.
 
 ## 8. What this does and does not prove
 
