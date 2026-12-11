@@ -1,6 +1,7 @@
 import { useBoard } from '../api/hooks'
 import type { IPOListRow } from '../api/types'
 import { Loading } from '../components/Loading'
+import { formatDateOnly } from '../dates'
 
 const midnight = (d: string) => new Date(d + 'T00:00:00')
 const today = () => {
@@ -29,11 +30,18 @@ function opensLabel(row: IPOListRow): { text: string; live: boolean } {
 // Anchor allotment is disclosed ~1 trading day before the issue opens.
 function anchorLabel(row: IPOListRow): { text: string; tomorrow: boolean } {
   const t = today()
-  const anchor = new Date(+midnight(row.open_date) - DAY)
+  // Trading-day aware: the engine serves the anchor day (holiday calendar lives in Python only).
+  // Fall back to the old calendar-day guess only for an engine that predates the field.
+  const anchor = row.anchor_date
+    ? midnight(row.anchor_date)
+    : new Date(+midnight(row.open_date) - DAY)
   const days = Math.round((+anchor - +t) / DAY)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const iso = `${anchor.getFullYear()}-${pad(anchor.getMonth() + 1)}-${pad(anchor.getDate())}`
+  const when = formatDateOnly(iso, { weekday: 'short', day: 'numeric', month: 'short' })
   if (days === 1) return { text: 'TOMORROW ★', tomorrow: true }
-  if (days > 1) return { text: `in ${days}d`, tomorrow: false }
-  return { text: 'disclosed', tomorrow: false }
+  if (days > 1) return { text: `in ${days}d · ${when}`, tomorrow: false }
+  return { text: `disclosed · ${when}`, tomorrow: false }
 }
 
 const sizeLabel = (cr: number | null): string =>

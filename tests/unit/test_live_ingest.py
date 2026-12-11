@@ -8,6 +8,7 @@ failure degrades to zero records rather than raising (the sidecar must never cra
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from datetime import date, datetime
 from typing import cast
 
@@ -412,16 +413,44 @@ def test_resolve_listings_backfills_missing_price_after_stamp() -> None:
     assert r.listing_date == date(2026, 7, 8)  # unchanged
 
 
-def test_resolve_listings_stops_backfilling_past_window() -> None:
-    """Beyond the backfill window a still-priceless row is left alone (no perpetual re-fetch)."""
+def test_resolve_listings_keeps_retrying_past_the_overdue_flag_window() -> None:
+    """A row past PRICE_BACKFILL_DAYS (already flagged overdue) must still self-heal.
+
+    The old hard stop at 10 days left ALPINETEX stuck on "waiting for result" until manual repair.
+    """
     old = _awaiting_knack().model_copy(
         update={"listing_date": date(2026, 6, 1)}  # >10 days before the clock
     )
     repo = _Repo([old])
+    n = resolve_listings(
+        cast(Repository, repo),
+        _client(None, past=[_KNACK_PAST], prices={"KNACK": (175.0, 182.5)}),
+        clock=_CLOCK,
+    )
+    assert n == 1
+    assert _require(repo, "knack").listing_open == 175.0
+
+
+def test_resolve_listings_gives_up_past_the_retry_ceiling() -> None:
+    """Beyond PRICE_RETRY_MAX_DAYS a still-priceless row is left alone (no perpetual re-fetch)."""
+    ancient = _awaiting_knack().model_copy(update={"listing_date": date(2025, 1, 1)})
+    repo = _Repo([ancient])
     # a raising client proves past_issues isn't even fetched (row isn't a candidate)
     n = resolve_listings(cast(Repository, repo), _client(None, past=None), clock=_CLOCK)
     assert n == 0
     assert _require(repo, "knack").listing_open is None
+
+
+def test_build_live_records_excludes_trust_issues_by_name_and_by_categories() -> None:
+    by_name = replace(_KNACK, symbol="CUBEINVIT", company="Cube Highways Trust InvIT")
+    by_cats = replace(_KNACK, symbol="XTRUST", company="Plain Name Limited")
+    subs = {
+        "XTRUST": NseSubscription(
+            qib=None, nii=None, retail=None, total=9.35, trust_categories=True
+        )
+    }
+    recs = build_live_records(_client([_KNACK, by_name, by_cats], subs))
+    assert [r.ipo_id for r in recs] == ["knack"]
 
 
 def test_resolve_listings_never_raises_when_past_fetch_fails() -> None:

@@ -8,15 +8,15 @@ and fold a summary into the progress log then.
 
 | # | Item | Status |
 |---|---|---|
-| 1 | Exclude InvIT/REIT from live scoring | decided, not implemented |
+| 1 | Exclude InvIT/REIT from live scoring | ✅ fixed 2026-12-11 (structural category signal + narrow name backstop) |
 | 2 | Time format mixing — 12h IST vs 24h | open → fold into **10** |
-| 3 | Broker cost defaults can't reach a persisted install | open |
+| 3 | Broker cost defaults can't reach a persisted install | ✅ fixed 2026-12-11 (`costs` version stamp + one-time `oth` re-seed) |
 | 4 | Technical names leaking into user-facing text | open → fold into **10** |
-| 5 | Listing prices dropped for non-`EQ` series | ✅ **closed** — merged + deployed 2026-08-03 |
+| 5 | Listing prices dropped for non-`EQ` series | ✅ **closed** — merged + deployed 2026-08-03; 2026-12-11 follow-up: price retry no longer hard-stops at 10 days (`PRICE_RETRY_MAX_DAYS=120`), so rows past the overdue flag self-heal |
 | 6 | NSE holiday calendar expires 2026-12-31 | open, dated (act each December) |
 | 7 | Bidding open/close dates never shown | open → fold into **10** |
-| 8 | Close-day countdown rolls to "23h left" after 17:00 | open — **highest user impact** |
-| 9 | Upcoming anchor day: `disclosed` (9a) + calendar-day bug (9b) | open — 9a → **10**, 9b functional |
+| 8 | Close-day countdown rolls to "23h left" after 17:00 | ✅ fixed 2026-12-11 |
+| 9 | Upcoming anchor day: `disclosed` (9a) + calendar-day bug (9b) | 9b ✅ fixed 2026-12-11 (server-computed trading-day `anchor_date`); 9a date now shown; rest → **10** |
 | 10 | Full UI text & wording sweep | open — **do last** (absorbs 2, 4, 7, 9a) |
 
 Suggested order: functional first (**8** → **9b** → **1** → **3**), then **10** as the consolidating

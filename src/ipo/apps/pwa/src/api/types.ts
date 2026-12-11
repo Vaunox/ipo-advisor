@@ -81,6 +81,8 @@ export interface IPOListRow {
   // v3 finding-④: the Live→History resolution is OVERDUE — a silent strand (book closed but never
   // stamped listed past the expected day + buffer, or stamped but its price never backfilled).
   listing_overdue: boolean
+  // v3 backlog 9b: last NSE trading day before the issue opens (server-computed; optional for older engines).
+  anchor_date?: string | null
 }
 
 export interface HistoryRow {
