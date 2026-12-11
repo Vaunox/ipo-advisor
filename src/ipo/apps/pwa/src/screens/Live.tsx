@@ -4,7 +4,7 @@ import type { IPOListRow } from '../api/types'
 import { Loading } from '../components/Loading'
 import { formatDateOnly } from '../dates'
 import { getPinned, hasChanged, seedLastSeen, togglePinned, useLastSeen } from '../state/prefs'
-import { midnight, statusLabel, today } from '../status'
+import { closeCountdownText, istWallClock, midnight, statusLabel, today } from '../status'
 import { toast } from '../toast'
 import { VMETA } from '../verdict'
 
@@ -16,29 +16,23 @@ const STAR = (
 
 const sizeLabel = (cr: number | null): string => (cr != null ? `₹${cr.toLocaleString('en-IN')} cr` : '—')
 
-// Time remaining until the 17:00 IST subscription close, formatted.
-function closeCountdown(): string {
-  const istNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }))
-  const t = new Date(istNow)
-  t.setHours(17, 0, 0, 0)
-  if (t <= istNow) t.setDate(t.getDate() + 1)
-  let s = Math.floor((+t - +istNow) / 1000)
-  const h = Math.floor(s / 3600)
-  s %= 3600
-  const m = Math.floor(s / 60)
-  return h > 0 ? `${h}h ${m}m` : `${m}m ${s % 60}s`
-}
-
-// Self-contained ticking countdown so only THIS node re-renders each second — the row list never
-// re-renders on the timer, which keeps scrolling smooth (a list-wide re-render mid-scroll was what
-// made the FLIP animation misfire and "snap").
-function Countdown() {
+// Self-contained ticking banner tail so only THIS node re-renders each second — the row list never
+// re-renders on the timer, which keeps scrolling smooth (a list-wide re-render mid-scroll misfired FLIP).
+// Banner tail: the countdown while bidding is open, a plain closed notice once 17:00 IST has passed.
+function BidWindow() {
   const [, setNow] = useState(0)
   useEffect(() => {
     const id = window.setInterval(() => setNow((n) => n + 1), 1000)
     return () => window.clearInterval(id)
   }, [])
-  return <span className="cd">{closeCountdown()}</span>
+  const left = closeCountdownText(istWallClock())
+  return left == null ? (
+    <>— bidding closed at 17:00 IST</>
+  ) : (
+    <>
+      — place bids before 17:00 IST · <span className="cd">{left}</span> left
+    </>
+  )
 }
 
 type SortKey = 'company' | 'verdict' | 'prob'
@@ -236,7 +230,7 @@ export function Live({ onOpen }: { onOpen: (id: string) => void }) {
             <b>
               {closing.length} IPO{closing.length > 1 ? 's' : ''} close today
             </b>{' '}
-            — place bids before 17:00 IST · <Countdown /> left
+            <BidWindow />
           </span>
           <button className="att-x" onClick={() => setAttnDismissed(true)} title="Dismiss">
             ✕

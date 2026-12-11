@@ -69,6 +69,9 @@ class IPOListRow(BaseModel):
     # closed but no listing_date was ever stamped past the expected day + buffer, or a stamped row's
     # price never backfilled. Lets the awaiting-listing surface name the strand, not hide it.
     listing_overdue: bool = False
+    # v3 backlog 9b: the anchor-allotment day = the last NSE TRADING day before the issue opens,
+    # computed server-side from the one Python holiday calendar (the frontend has none).
+    anchor_date: date | None = None
 
 
 class HistoryRow(BaseModel):

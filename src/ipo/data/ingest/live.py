@@ -28,7 +28,7 @@ from ipo.core.logging import get_logger
 from ipo.core.types import IPORecord, Segment
 from ipo.data.ingest.state import IngestStateStore
 from ipo.data.sources.base import SourceError
-from ipo.data.sources.nse import NseClient, NseCurrentIssue, NseSubscription
+from ipo.data.sources.nse import NseClient, NseCurrentIssue, NseSubscription, is_trust_issue_name
 from ipo.series.recorder import SeriesSink
 
 _log = get_logger("ipo.data.ingest.live")
@@ -123,12 +123,17 @@ def build_live_records(
     for issue in merged.values():
         if issue.segment != SEGMENT_MAINBOARD:
             continue  # SME excluded (Locked decision)
+        if is_trust_issue_name(issue.company):
+            continue  # InvIT/REIT excluded from live scoring (backlog 1) — not an ICDR equity book
         if issue.price_band_high is None or issue.open_date is None or issue.close_date is None:
             continue  # not enough to build a valid record yet
         now = clock()
         try:
             snapshot = client.subscription_snapshot(issue.symbol, force=True)
             sub = snapshot.subscription
+            if sub.trust_categories:
+                _log.info("live_trust_issue_excluded", extra={"symbol": issue.symbol})
+                continue  # InvIT/REIT book (Institutional/Other investors) — see backlog 1
             captured = now
             if sink is not None:
                 # v3-DP DP-1. THIS BRANCH ONLY — the `except` below synthesises a replay of the
@@ -198,6 +203,13 @@ def build_live_records(
 # off the SAME window — past it, resolution has given up, so the row is genuinely stranded.
 PRICE_BACKFILL_DAYS = 10
 
+# Retrying does not stop where the overdue flag starts. Past PRICE_BACKFILL_DAYS the row is flagged
+# as a strand, but a row that is stamped-and-unpriced is still worth one bhavcopy attempt per cycle:
+# the old hard stop is exactly what left ALPINETEX stuck on "waiting for result" forever, needing a
+# manual repair after the series fix landed. Bounded (the archive keeps ~a year) so a symbol that
+# never has a bhavcopy row (BSE-only) does not re-fetch indefinitely.
+PRICE_RETRY_MAX_DAYS = 120
+
 
 def resolve_listings(
     repo: Repository, client: NseClient, *, clock: Callable[[], datetime] = now_ist
@@ -209,7 +221,8 @@ def resolve_listings(
     has closed but that we haven't fully resolved, look them up in the (re-fetched) past-issues, and
     if listed stamp ``listing_date`` (+ listing-day open/close from the bhavcopy) — which drops the
     issue out of Live and into History. A row whose date is stamped but whose price is still missing
-    is retried for ``PRICE_BACKFILL_DAYS`` so a throttled bhavcopy fetch isn't lost. Returns how
+    is retried for ``PRICE_RETRY_MAX_DAYS`` (flagged overdue after ``PRICE_BACKFILL_DAYS``) so a
+    throttled bhavcopy fetch isn't lost. Returns how
     many rows were changed.
     """
     today = clock().date()
@@ -220,7 +233,7 @@ def resolve_listings(
         if r.listing_date is None:
             return True  # closed but unmarked → resolve
         # marked listed but price still missing → retry the bhavcopy for a bounded window
-        return r.listing_open is None and (today - r.listing_date).days <= PRICE_BACKFILL_DAYS
+        return r.listing_open is None and (today - r.listing_date).days <= PRICE_RETRY_MAX_DAYS
 
     awaiting = [r for r in repo.list_all() if needs_resolution(r)]
     if not awaiting:
@@ -244,7 +257,7 @@ def resolve_listings(
                 prices = client.listing_prices(issue.symbol, issue.listing_date)
             except SourceError as exc:
                 prices = None
-                # Stamped as listed but the price fetch failed — retried within PRICE_BACKFILL_DAYS,
+                # Stamped as listed but the price fetch failed — retried (PRICE_RETRY_MAX_DAYS),
                 # and a persistent failure escalates to the OVERDUE_UNPRICED strand (finding-④). Log
                 # each attempt so a flaky archive host isn't mistaken for "not listed yet".
                 _log.warning(

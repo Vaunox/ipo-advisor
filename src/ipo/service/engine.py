@@ -23,7 +23,7 @@ from datetime import date, datetime
 
 from ipo.calibration.label import is_positive, net_listing_return
 from ipo.calibration.regime import NiftyRegime, VixSeries
-from ipo.core.calendar import now_ist
+from ipo.core.calendar import now_ist, previous_trading_day
 from ipo.core.config import AppConfig, SellCosts
 from ipo.core.constants import IST
 from ipo.core.interfaces import Calibrator, Repository, ScoringModel
@@ -200,6 +200,7 @@ class VerdictEngine:
                     watch=v.watch,
                     kill_flags=v.kill_flags,
                     listing_overdue=is_listing_overdue(record, today),
+                    anchor_date=previous_trading_day(record.open_date),
                 )
             )
         return rows
