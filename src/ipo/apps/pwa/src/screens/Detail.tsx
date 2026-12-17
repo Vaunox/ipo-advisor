@@ -7,11 +7,12 @@ import { SeriesChart } from '../components/SeriesChart'
 import { chartState } from '../series'
 import { markSeen } from '../state/prefs'
 import { isAllowedRhpUrl, openExternalUrl } from '../external'
+import { formatDateOnly } from '../dates'
 import { toast } from '../toast'
 import { VMETA } from '../verdict'
 
 const shortVerdict = (v: VerdictType): string =>
-  v === 'INSUFFICIENT_SIGNAL' ? 'INSUFF.' : VMETA[v].label
+  VMETA[v].label
 
 const fmtFullDate = (iso: string): string =>
   new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
@@ -328,19 +329,23 @@ export function Detail({ id, onBack }: { id: string; onBack: () => void }) {
       <div className="det">
         <div className="card det-hero">
           <div className={`verdict-badge t-${m.cls}`}>
-            {v.verdict === 'INSUFFICIENT_SIGNAL' ? 'INSUFF.' : v.verdict}
+            {v.verdict === 'INSUFFICIENT_SIGNAL' ? VMETA[v.verdict].label : v.verdict}
           </div>
           <div className="hero-meta">
             <h2>{r.name}</h2>
             <div className="m">
               {r.segment} · Issue {r.issue_size_cr != null ? `₹${r.issue_size_cr.toLocaleString('en-IN')} cr` : '—'} · Band {band}
             </div>
+            <div className="m">
+              Bidding {formatDateOnly(r.open_date, { day: 'numeric', month: 'short' })} –{' '}
+              {formatDateOnly(r.close_date, { day: 'numeric', month: 'short' })} (closes 5:00 PM IST)
+            </div>
             {showNumber && (
               <div
                 className="gate"
                 data-tip="The calibrator passed its out-of-sample reliability check (the 70% bucket lists positive ~70% of the time), so this probability is trustworthy. Until it passes, no number is shown."
               >
-                <Check /> RELIABILITY GATE PASSED
+                <Check /> RELIABILITY CHECK PASSED
               </div>
             )}
           </div>
@@ -378,7 +383,7 @@ export function Detail({ id, onBack }: { id: string; onBack: () => void }) {
           <h3 className="sec">Why this verdict</h3>
           {lead && <p className="reason-lead">{lead}</p>}
           <p className="reason-body">
-            <span className="reason-src">grounded reason</span>
+            <span className="reason-src">why this verdict</span>
             {v.reason}
           </p>
           <h3 className="sec" style={{ marginTop: 22 }}>

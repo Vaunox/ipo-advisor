@@ -23,6 +23,26 @@ from ipo.core.types import IPOFeatures, IPORecord, Verdict, VerdictType
 from ipo.model.killflags import kill_flags
 from ipo.model.reason import generate_reason
 
+# Plain-English names for the features an abstention can cite (backlog 4): the raw attribute name
+# ("qib_sub") must never reach the render layer. Unknown names fall back to a de-snaked form.
+FEATURE_LABELS: dict[str, str] = {
+    "qib_sub": "QIB subscription",
+    "nii_sub": "HNI subscription",
+    "retail_sub": "retail subscription",
+    "gmp_level": "grey-market premium",
+    "gmp_slope": "grey-market trend",
+    "anchor_quality": "anchor investor quality",
+    "relative_valuation": "valuation vs peers",
+    "ofs_fraction": "offer-for-sale share",
+    "market_regime": "market backdrop",
+    "book_closed": "the bidding window to close",
+}
+
+
+def feature_label(name: str) -> str:
+    """Human name for a feature attribute (falls back to the de-snaked attribute)."""
+    return FEATURE_LABELS.get(name, name.replace("_", " "))
+
 
 def missing_critical(features: IPOFeatures, critical: list[str]) -> list[str]:
     """Return the critical features that are absent (or the unclosed-book marker)."""
@@ -80,7 +100,8 @@ def evaluate(
             ipo_id=features.ipo_id,
             verdict=VerdictType.INSUFFICIENT_SIGNAL,
             probability=None,
-            reason=f"INSUFFICIENT_SIGNAL: missing {', '.join(missing)}",
+            reason="Not enough data to score: missing "
+            + ", ".join(feature_label(m) for m in missing),
             watch=[],
             kill_flags=[],
         )

@@ -27,7 +27,7 @@ from ipo.service.heartbeat import (
     calendar_health,
     stale_feeds,
 )
-from ipo.service.lifecycle import overdue_listings
+from ipo.service.lifecycle import lapsed_listings, overdue_listings
 from ipo.service.vm_health import check_vm_heartbeat, read_heartbeat, vm_degraded
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -114,6 +114,13 @@ def _overdue_strands(data_dir: Path, today: date) -> list[tuple[str, str]]:
     return overdue_listings(ParquetRepository(data_dir).list_all(), today)
 
 
+def _lapsed(data_dir: Path, today: date) -> list[str]:
+    """Closed issues that never listed within the lapse window (likely withdrawn), or []."""
+    if not (data_dir / "ipo_records.parquet").is_file():
+        return []
+    return lapsed_listings(ParquetRepository(data_dir).list_all(), today)
+
+
 def main() -> None:
     """Collect feed health + stranded listings; print the heartbeat; exit non-zero on either."""
     parser = argparse.ArgumentParser(description="Report data-source freshness (heartbeat).")
@@ -158,6 +165,12 @@ def main() -> None:
         lines += [f"            - {ipo_id} ({state})" for ipo_id, state in strands]
     else:
         lines.append("  [OK     ] Listing resolution - no stranded listings")
+    lapsed = _lapsed(Path(args.data_dir), today)
+    if lapsed:  # informational: a withdrawn / never-completed issue is an answer, not a fault
+        lines.append(
+            f"  [LAPSED ] {len(lapsed)} issue(s) never listed (likely withdrawn): "
+            + ", ".join(lapsed)
+        )
     if vm_rows:
         lines.append("")
         lines += [f"  [{r.status:<7}] {r.name} - {r.detail}" for r in vm_rows]

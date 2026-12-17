@@ -16,19 +16,20 @@ logged — a live-data hiccup must never crash the sidecar (it degrades to the l
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from datetime import date, datetime
 
 from pydantic import ValidationError
 
-from ipo.core.calendar import now_ist
+from ipo.core.calendar import next_trading_day, now_ist, previous_trading_day
 from ipo.core.constants import SEGMENT_MAINBOARD
 from ipo.core.interfaces import Repository
 from ipo.core.logging import get_logger
 from ipo.core.types import IPORecord, Segment
 from ipo.data.ingest.state import IngestStateStore
 from ipo.data.sources.base import SourceError
-from ipo.data.sources.nse import NseClient, NseCurrentIssue, NseSubscription
+from ipo.data.sources.nse import NseClient, NseCurrentIssue, NseSubscription, is_trust_issue_name
 from ipo.series.recorder import SeriesSink
 
 _log = get_logger("ipo.data.ingest.live")
@@ -123,12 +124,17 @@ def build_live_records(
     for issue in merged.values():
         if issue.segment != SEGMENT_MAINBOARD:
             continue  # SME excluded (Locked decision)
+        if is_trust_issue_name(issue.company):
+            continue  # InvIT/REIT excluded from live scoring (backlog 1) — not an ICDR equity book
         if issue.price_band_high is None or issue.open_date is None or issue.close_date is None:
             continue  # not enough to build a valid record yet
         now = clock()
         try:
             snapshot = client.subscription_snapshot(issue.symbol, force=True)
             sub = snapshot.subscription
+            if sub.trust_categories:
+                _log.info("live_trust_issue_excluded", extra={"symbol": issue.symbol})
+                continue  # InvIT/REIT book (Institutional/Other investors) — see backlog 1
             captured = now
             if sink is not None:
                 # v3-DP DP-1. THIS BRANCH ONLY — the `except` below synthesises a replay of the
@@ -198,6 +204,72 @@ def build_live_records(
 # off the SAME window — past it, resolution has given up, so the row is genuinely stranded.
 PRICE_BACKFILL_DAYS = 10
 
+# Retrying does not stop where the overdue flag starts. Past PRICE_BACKFILL_DAYS the row is flagged
+# as a strand, but a row that is stamped-and-unpriced is still worth one bhavcopy attempt per cycle:
+# the old hard stop is exactly what left ALPINETEX stuck on "waiting for result" forever, needing a
+# manual repair after the series fix landed. Bounded (the archive keeps ~a year) so a symbol that
+# never has a bhavcopy row (BSE-only) does not re-fetch indefinitely.
+PRICE_RETRY_MAX_DAYS = 120
+
+# A closed issue with NO listing date this many calendar days after its book closed has lapsed:
+# listings follow close by T+3 (days, even with a slip), so a month of silence from NSE's
+# feed AND its daily trading file means the issue was withdrawn / never completed, not "pending".
+# Public: the lifecycle classifier keys the terminal "lapsed" state off the SAME number.
+LISTING_LAPSE_DAYS = 30
+
+
+def _norm_name(name: str) -> str:
+    """Comparable company name: lowercase alphanumerics, corporate suffix dropped."""
+    text = re.sub(r"[^a-z0-9 ]", " ", name.lower())
+    words = [w for w in text.split() if w not in {"limited", "ltd", "pvt", "private"}]
+    return "".join(words)
+
+
+# T+3 (SEBI): working days from book close to listing; inference only looks once that has passed.
+_LISTING_T = 3
+# Trading days past the expected listing day the bhavcopy probe will scan for a first row.
+_INFER_WINDOW = 12
+
+
+def _infer_listing_from_bhavcopy(
+    client: NseClient, record: IPORecord, today: date, symbol: str | None = None
+) -> tuple[date, tuple[float, float]] | None:
+    """Find a closed issue's listing day from NSE's own daily trading file. Never raises.
+
+    The first trading day on which the symbol has a bhavcopy row IS its listing day, and that row's
+    open/close ARE the listing-day prices — the numbers ``listing_prices`` returns once the
+    past-issues feed catches up. It is NSE-authoritative and needs no second source.
+
+    Guard against a re-used ticker (a different, already-trading company with the same symbol): the
+    trading day BEFORE the candidate must carry no row for the symbol, else it was trading already
+    and the row proves nothing about THIS issue. If any file is unavailable we stop and return
+    ``None`` rather than guess — the next cycle retries.
+    """
+    if (today - record.close_date).days > LISTING_LAPSE_DAYS:
+        return None  # lapsed: stop probing daily files for an issue that never traded
+    sym = (symbol or record.ipo_id).upper()
+    expected = record.close_date
+    for _ in range(_LISTING_T):
+        expected = next_trading_day(expected)
+    if today <= expected:
+        return None  # not yet past T+3: the feed may simply not have caught up, nothing to infer
+    day = expected
+    for _ in range(_INFER_WINDOW):
+        if day > today:
+            return None
+        try:
+            prices = client.listing_prices(sym, day)
+        except SourceError:
+            return None  # file not published yet / archive host down — retry next cycle
+        if prices is not None:
+            try:
+                before = client.listing_prices(sym, previous_trading_day(day))
+            except SourceError:
+                return None
+            return None if before is not None else (day, prices)
+        day = next_trading_day(day)
+    return None
+
 
 def resolve_listings(
     repo: Repository, client: NseClient, *, clock: Callable[[], datetime] = now_ist
@@ -209,7 +281,8 @@ def resolve_listings(
     has closed but that we haven't fully resolved, look them up in the (re-fetched) past-issues, and
     if listed stamp ``listing_date`` (+ listing-day open/close from the bhavcopy) — which drops the
     issue out of Live and into History. A row whose date is stamped but whose price is still missing
-    is retried for ``PRICE_BACKFILL_DAYS`` so a throttled bhavcopy fetch isn't lost. Returns how
+    is retried for ``PRICE_RETRY_MAX_DAYS`` (flagged overdue after ``PRICE_BACKFILL_DAYS``) so a
+    throttled bhavcopy fetch isn't lost. Returns how
     many rows were changed.
     """
     today = clock().date()
@@ -220,13 +293,16 @@ def resolve_listings(
         if r.listing_date is None:
             return True  # closed but unmarked → resolve
         # marked listed but price still missing → retry the bhavcopy for a bounded window
-        return r.listing_open is None and (today - r.listing_date).days <= PRICE_BACKFILL_DAYS
+        return r.listing_open is None and (today - r.listing_date).days <= PRICE_RETRY_MAX_DAYS
 
     awaiting = [r for r in repo.list_all() if needs_resolution(r)]
     if not awaiting:
         return 0
     try:
-        past = {p.symbol.upper(): p for p in client.past_issues(force=True)}
+        past_rows = client.past_issues(force=True)
+        past = {p.symbol.upper(): p for p in past_rows}
+        # A renamed ticker keeps its COMPANY: index by name so the new symbol can be found.
+        past_by_name = {(_norm_name(p.company), p.close_date): p for p in past_rows if p.company}
     except SourceError as exc:
         _log.warning("listing_resolve_past_failed", extra={"error": str(exc)})
         return 0
@@ -234,8 +310,57 @@ def resolve_listings(
     resolved = 0
     for record in awaiting:
         issue = past.get(record.ipo_id.upper())  # ipo_id is the NSE symbol, lower-cased
-        if issue is None or issue.listing_date is None or issue.listing_date > today:
-            continue  # not listed yet (or not on NSE)
+        if issue is None:
+            # Symbol changed between the book and the listing: NSE now files the company under the
+            # new ticker. Resolve through the company name; every price lookup below then uses the
+            # ISSUE's symbol, so the daily-file lookup follows the rename.
+            # Name AND book-close date must both agree, so a re-used company name can't cross-match.
+            issue = past_by_name.get((_norm_name(record.name), record.close_date))
+        if issue is not None and issue.listing_date is not None and issue.listing_date > today:
+            continue  # NSE itself says it lists in the future
+        if issue is None and record.listing_date is not None:
+            # Date already stamped (earlier cycle) but the feed no longer lists it — price straight
+            # from the bhavcopy of the day we hold.
+            try:
+                held = client.listing_prices(record.ipo_id.upper(), record.listing_date)
+            except SourceError:
+                continue
+            if held is not None:
+                repo.upsert(
+                    record.model_copy(update={"listing_open": held[0], "listing_close": held[1]})
+                )
+                resolved += 1
+            continue
+        if issue is None or issue.listing_date is None:
+            # NSE's past-issues feed has no (usable) listing date for this closed issue. That is the
+            # lag/absent-row strand: trust units (InvIT/REIT), renamed symbols and feed delays all
+            # land here and used to wait on the feed forever. Fall back to the trading record.
+            inferred = _infer_listing_from_bhavcopy(
+                client, record, today, issue.symbol if issue is not None else None
+            )
+            if inferred is None:
+                continue  # genuinely not trading yet (or the evidence is unavailable this cycle)
+            listing_day, inferred_prices = inferred
+            try:
+                repo.upsert(
+                    record.model_copy(
+                        update={
+                            "listing_date": listing_day,
+                            "listing_open": inferred_prices[0],
+                            "listing_close": inferred_prices[1],
+                        }
+                    )
+                )
+                resolved += 1
+                _log.info(
+                    "listing_inferred_from_bhavcopy",
+                    extra={"symbol": record.ipo_id, "listing_date": listing_day.isoformat()},
+                )
+            except (ValidationError, ValueError) as exc:
+                _log.warning(
+                    "listing_resolve_skipped", extra={"symbol": record.ipo_id, "error": str(exc)}
+                )
+            continue
         update: dict[str, object] = {}
         if record.listing_date is None:
             update["listing_date"] = issue.listing_date
@@ -244,7 +369,7 @@ def resolve_listings(
                 prices = client.listing_prices(issue.symbol, issue.listing_date)
             except SourceError as exc:
                 prices = None
-                # Stamped as listed but the price fetch failed — retried within PRICE_BACKFILL_DAYS,
+                # Stamped as listed but the price fetch failed — retried (PRICE_RETRY_MAX_DAYS),
                 # and a persistent failure escalates to the OVERDUE_UNPRICED strand (finding-④). Log
                 # each attempt so a flaky archive host isn't mistaken for "not listed yet".
                 _log.warning(

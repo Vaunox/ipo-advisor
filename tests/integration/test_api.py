@@ -446,18 +446,35 @@ def test_board_flags_overdue_listing_strand() -> None:
             "listing_close": None,
         }
     )
+    from datetime import timedelta
+
+    from ipo.core.calendar import now_ist
+
+    close = now_ist().date() - timedelta(days=15)  # inside the lapse window → a live strand
+    recent = stranded.model_copy(
+        update={
+            "ipo_id": "recent-strand",
+            "open_date": close - timedelta(days=3),
+            "close_date": close,
+        }
+    )
     # The CSV records closed years ago, so the default IST clock is already far past the strand's
     # expected-listing + buffer window (no clock override needed — and none of the naive-datetime
     # trap that decision_asof's tz-aware comparison would spring).
     engine = VerdictEngine(
-        repository=_ListRepo([resolved, stranded]),
+        repository=_ListRepo([resolved, stranded, recent]),
         calibrator=load_calibrator(_CAL),
         scorer=WeightedScorer(config.feature_weights, config.features),
         config=config,
         regime=NiftyRegime(_NIFTY),
     )
     by_id = {r.ipo_id: r for r in engine.board()}
-    assert by_id[stranded.ipo_id].listing_overdue is True
+    # closed years ago and never listed → past the lapse window: terminal, not an open strand
+    assert by_id[stranded.ipo_id].listing_lapsed is True
+    assert by_id[stranded.ipo_id].listing_overdue is False
+    assert by_id[resolved.ipo_id].listing_lapsed is False
+    assert by_id["recent-strand"].listing_overdue is True  # inside the window: still a strand
+    assert by_id["recent-strand"].listing_lapsed is False
     assert by_id[resolved.ipo_id].listing_overdue is False  # fully resolved → no false alarm
 
 

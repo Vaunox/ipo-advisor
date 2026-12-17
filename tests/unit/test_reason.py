@@ -29,13 +29,13 @@ _CONTRIB = {"gmp_level": 0.27, "qib_sub": 0.20, "ofs_fraction": -0.03, "relative
 def test_uncalibrated_banner_present_when_not_calibrated() -> None:
     reason, _ = generate_reason(_feats(), _CONTRIB, [], calibrated=False, probability=0.9)
     assert UNCALIBRATED_BANNER in reason
-    assert "P=" not in reason  # no probability cited while uncalibrated
+    assert "robability" not in reason  # no probability cited while uncalibrated
 
 
 def test_calibrated_reason_cites_probability_and_values() -> None:
     reason, watch = generate_reason(_feats(), _CONTRIB, [], calibrated=True, probability=0.72)
-    assert "P=72%" in reason
-    assert "QIB 203×" in reason
+    assert "72%" in reason
+    assert "QIB subscription 203×" in reason
     assert UNCALIBRATED_BANNER not in reason
     # negatives become watch-items
     assert any("OFS" in w or "valuation" in w for w in watch)
@@ -47,7 +47,7 @@ def test_kill_flag_override_in_reason() -> None:
     )
     assert "Kill-flag override" in reason
     assert "collapsing_gmp" in reason
-    assert "P=72%" in reason
+    assert "72%" in reason
 
 
 def test_no_listed_peer_flag_appended_to_watch() -> None:

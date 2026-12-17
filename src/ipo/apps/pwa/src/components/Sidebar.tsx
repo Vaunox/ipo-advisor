@@ -67,9 +67,9 @@ export function Sidebar({
         <span className={engineUp ? 'dot' : 'dot down'} />
         {engineUp ? 'Engine online' : 'Engine offline'}
         <br />
-        {`calibrator · gate ${gatePassed ? 'passed' : 'not passed'}`}
+        {`probability check ${gatePassed ? 'passed' : 'not passed'}`}
         <br />
-        <span style={{ whiteSpace: 'nowrap' }}>{`recalibrated ${recalibrations}×`}</span>
+        <span style={{ whiteSpace: 'nowrap' }}>{`recalibrated ${recalibrations} time${recalibrations === 1 ? '' : 's'}`}</span>
       </div>
     </aside>
   )

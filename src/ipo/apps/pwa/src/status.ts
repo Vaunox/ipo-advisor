@@ -27,6 +27,24 @@ export function statusLabel(row: IPOListRow): { text: string; live: boolean; clo
   return { text: 'Upcoming', live: false, closesToday: false }
 }
 
+// Time left until the 17:00 IST bidding cutoff ON THE CLOSE DAY, or null once it has passed
+// (backlog 8). Deliberately NOT "time to the next 17:00": an IPO closing today has no next 17:00, so
+// rolling to tomorrow told users they had ~23h to act after bidding shut. Display only — scoring
+// stays date-level. `istNow` is a Date whose local fields are the IST wall clock.
+export function closeCountdownText(istNow: Date): string | null {
+  const t = new Date(istNow)
+  t.setHours(17, 0, 0, 0)
+  if (t <= istNow) return null
+  let s = Math.floor((+t - +istNow) / 1000)
+  const h = Math.floor(s / 3600)
+  s %= 3600
+  const m = Math.floor(s / 60)
+  return h > 0 ? `${h}h ${m}m` : `${m}m ${s % 60}s`
+}
+
+export const istWallClock = (): Date =>
+  new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }))
+
 // True once an IPO has listed (its listing day is here) — the point its outcome is resolved.
 export function isListed(row: IPOListRow): boolean {
   const listing = row.listing_date ? midnight(row.listing_date) : null
@@ -41,7 +59,7 @@ export function isListed(row: IPOListRow): boolean {
 // exactly that post-close, pre-listing window. Awaiting-listing is a short bounded window (~3 days
 // under T+3), so relevance is extended by a few days, not indefinitely.
 export function alertRelevant(row: IPOListRow): boolean {
-  return !isListed(row)
+  return !isListed(row) && !row.listing_lapsed // a lapsed (likely withdrawn) issue has no outcome to wait on
 }
 
 // Label for the History "Awaiting listing outcome" section (v3 finding-④). When the backend flags
@@ -50,6 +68,9 @@ export function alertRelevant(row: IPOListRow): boolean {
 // is exactly the lie that lets a stuck IPO hide. `overdue` drives the warning badge. One definition,
 // shared, tested (status.test.ts) — never a second drifting copy.
 export function awaitingLabel(row: IPOListRow): { text: string; overdue: boolean } {
+  if (row.listing_lapsed) {
+    return { text: 'never listed — likely withdrawn or not completed', overdue: false }
+  }
   if (row.listing_overdue) {
     return {
       text: isListed(row)

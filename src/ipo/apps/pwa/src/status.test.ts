@@ -365,3 +365,22 @@ test('refreshHold: resolved within the beat → hold out the remainder (never a 
   assert.equal(r.clear, false)
   assert.equal(r.waitMs, 400) // 600 - 200
 })
+
+// Backlog 8 — after the 17:00 IST cutoff there is no countdown (it used to roll to "23h left").
+test('closeCountdownText counts down before 17:00 and is null from 17:00 onwards', async () => {
+  const { closeCountdownText } = await import('./status.ts')
+  assert.equal(closeCountdownText(new Date(2026, 7, 3, 16, 0, 0)), '1h 0m')
+  assert.equal(closeCountdownText(new Date(2026, 7, 3, 16, 59, 30)), '0m 30s')
+  assert.equal(closeCountdownText(new Date(2026, 7, 3, 17, 0, 0)), null)
+  assert.equal(closeCountdownText(new Date(2026, 7, 3, 17, 22, 0)), null)
+})
+
+// A lapsed (never-listed, likely withdrawn) issue is terminal: honest label, no overdue alarm, no alert.
+test('lapsed issue reads as never listed, not overdue, and drops out of alert relevance', async () => {
+  const { awaitingLabel, alertRelevant } = await import('./status.ts')
+  const r = { ...row({ listing: null, overdue: false }), listing_lapsed: true }
+  const label = awaitingLabel(r)
+  assert.equal(label.overdue, false)
+  assert.match(label.text, /never listed/)
+  assert.equal(alertRelevant(r), false)
+})

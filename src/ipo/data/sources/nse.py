@@ -86,6 +86,10 @@ class NseSubscription:
     total: float | None
     nii_small: float | None = None  # sNII: bid > ₹2L up to ₹10L
     nii_big: float | None = None  # bNII: bid > ₹10L
+    # Backlog 1: True when the book uses the InvIT/REIT categories (Institutional / Other /
+    # Strategic
+    # Investors) rather than the ICDR QIB/NII/RII split — a trust issue, not an equity IPO.
+    trust_categories: bool = False
 
 
 @dataclass(frozen=True)
@@ -144,6 +148,23 @@ def _parse_band(
     return single, single
 
 
+# Name-level backstop for trust issues BEFORE any subscription data exists (an upcoming InvIT/REIT
+# has no bid-details to inspect). Deliberately narrow phrases, not a bare "trust": it must not
+# swallow an
+# equity issuer that merely has "Trust" in its name. The structural signal (NseSubscription
+# .trust_categories) is the primary one; this only catches the pre-bidding window.
+_TRUST_NAME = re.compile(
+    r"\b(invit|reit|investment trust|infrastructure trust|infra trust|highways trust"
+    r"|real estate trust)\b",
+    re.IGNORECASE,
+)
+
+
+def is_trust_issue_name(company: str) -> bool:
+    """True when an issuer name reads as an InvIT/REIT (see ``_TRUST_NAME``)."""
+    return bool(_TRUST_NAME.search(company or ""))
+
+
 def _segment_of_series(series: str) -> str:
     return SEGMENT_SME if series.strip().upper() == "SME" else SEGMENT_MAINBOARD
 
@@ -198,7 +219,17 @@ def parse_subscription(raw: RawResponse) -> NseSubscription:
                     return None
         return None
 
+    trust_categories = (
+        value_for(lambda c: c == "Total") is not None
+        and not any("Qualified Institutional Buyers" in str(r.get("category", "")) for r in rows)
+        and any(
+            str(r.get("category", "")).strip() in ("Institutional Investors", "Strategic Investors")
+            for r in rows
+        )
+    )
+
     return NseSubscription(
+        trust_categories=trust_categories,
         qib=value_for(lambda c: "Qualified Institutional Buyers" in c),
         nii=value_for(lambda c: c == "Non Institutional Investors"),
         retail=value_for(lambda c: "Retail Individual Investors" in c),

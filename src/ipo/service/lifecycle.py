@@ -25,7 +25,7 @@ from datetime import date
 
 from ipo.core.calendar import next_trading_day
 from ipo.core.types import IPORecord
-from ipo.data.ingest.live import PRICE_BACKFILL_DAYS
+from ipo.data.ingest.live import LISTING_LAPSE_DAYS, PRICE_BACKFILL_DAYS
 
 # T+3 is the SEBI norm (book close → listing day, in working days). Beyond it we still allow a small
 # trading-day buffer before crying wolf: listings occasionally slip a day, and — like the drift
@@ -46,6 +46,26 @@ def _advance_trading_days(day: date, n: int) -> date:
     return cursor
 
 
+def is_listing_lapsed(record: IPORecord, today: date) -> bool:
+    """True when a closed issue never got a listing date and the lapse window has passed.
+
+    The terminal answer for a WITHDRAWN / never-completed issue: NSE's feed and its daily trading
+    file both stayed silent for ``LISTING_LAPSE_DAYS`` after the book closed, so it is not "pending"
+    any more. Distinct from an overdue strand (which is a fault to investigate): nothing is wrong
+    with our resolution — there simply is no listing.
+    """
+    return (
+        record.listing_date is None
+        and record.close_date < today
+        and (today - record.close_date).days > LISTING_LAPSE_DAYS
+    )
+
+
+def lapsed_listings(records: Iterable[IPORecord], today: date) -> list[str]:
+    """``ipo_id`` of every lapsed (likely withdrawn) issue — reported, never an error."""
+    return [r.ipo_id for r in records if is_listing_lapsed(r, today)]
+
+
 def listing_overdue_state(record: IPORecord, today: date) -> str | None:
     """Classify an IPO's listing-resolution health as of ``today`` — the strand detector.
 
@@ -56,6 +76,8 @@ def listing_overdue_state(record: IPORecord, today: date) -> str | None:
     if record.close_date >= today:
         return None  # book still open — nothing to resolve yet
     if record.listing_date is None:
+        if is_listing_lapsed(record, today):
+            return None  # terminal: reported as lapsed, no longer a fault to chase
         # Mode 1: never resolved. Overdue once we are past the expected listing day + grace buffer.
         expected = _advance_trading_days(
             record.close_date, LISTING_TRADING_DAYS + OVERDUE_BUFFER_TRADING_DAYS

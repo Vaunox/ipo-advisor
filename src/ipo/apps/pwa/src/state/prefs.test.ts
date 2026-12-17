@@ -178,10 +178,22 @@ test('commitCost: the value AT the ceiling commits; just above it reverts', () =
 test('costs round-trip through save() — persist + reload (previously uncovered)', () => {
   const c = { stt: 0.05, dp: 15.34, oth: 0.075 }
   P.setCosts(c)
-  assert.deepEqual(P.getCosts(), c) // in-memory store holds the committed numbers
+  assert.deepEqual(P.getCosts(), { ...c, v: 2 }) // committed numbers + the schema-version stamp
   const raw = (
     globalThis as unknown as { localStorage: { getItem(k: string): string | null } }
   ).localStorage.getItem('ipoadv')
   assert.ok(raw, 'setCosts → save() persisted prefs to the localStorage mirror')
-  assert.deepEqual(JSON.parse(raw as string).costs, c) // survives a reload (round-trip)
+  assert.deepEqual(JSON.parse(raw as string).costs, { ...c, v: 2 }) // survives a reload (round-trip)
+})
+
+// Backlog 3 — a persisted costs object must not shadow a corrected default forever.
+test('migrateCosts re-seeds a stale unversioned oth once, keeps user stt/dp, and respects a stamped value', async () => {
+  const { migrateCosts } = await import('./prefs.ts')
+  const stale = migrateCosts({ stt: 0.2, dp: 20, oth: 0 })
+  assert.equal(stale.oth, 0.0036)
+  assert.equal(stale.stt, 0.2)
+  assert.equal(stale.dp, 20)
+  const stamped = migrateCosts({ ...stale, oth: 0.01 }) // user edit after migration keeps its stamp
+  assert.equal(stamped.oth, 0.01)
+  assert.equal(migrateCosts(undefined).oth, 0.0036)
 })

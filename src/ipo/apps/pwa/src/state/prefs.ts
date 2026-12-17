@@ -46,7 +46,21 @@ interface Prefs {
 // the engine's label uses config `sell_costs`). `oth` = exchange + SEBI + 18% GST as a % of sell
 // value: NSE cash txn 0.00297% + SEBI 0.0001% + GST on those ≈ 0.0036% (verified vs NSE/SEBI Oct-2024
 // rates). Was 0.05% — a ~14× overstatement that understated net gains.
-const DEFAULT_COSTS: Costs = { stt: 0.1, dp: 15.34, oth: 0.0036 }
+// COSTS_VERSION (backlog 3): a persisted `costs` object used to shadow a corrected default forever.
+// Bump this whenever a default is corrected; a stored object stamped with an older version has its
+// corrected field(s) re-seeded once (user-edited stt/dp are kept), then is stamped current.
+const COSTS_VERSION = 2
+// `v` rides along on the stored object but is not part of the `Costs` shape the UI edits.
+const stampCosts = (c: Costs): Costs => Object.assign({}, c, { v: COSTS_VERSION })
+const DEFAULT_COSTS: Costs = stampCosts({ stt: 0.1, dp: 15.34, oth: 0.0036 })
+
+export function migrateCosts(stored: unknown): Costs {
+  if (!stored || typeof stored !== 'object') return { ...DEFAULT_COSTS }
+  const c: Costs = { ...DEFAULT_COSTS, ...(stored as Partial<Costs>) }
+  if ((stored as { v?: number }).v === COSTS_VERSION) return c
+  // v1 / unversioned: `oth` was a stale 0 / 0.05 before the 0.0036 correction — re-seed it.
+  return stampCosts({ ...c, oth: DEFAULT_COSTS.oth })
+}
 const DEFAULT_NOTIF: NotifPrefs = { native: true, applyCrossing: true, anyChange: false, quiet: true }
 const DEFAULT_STARTUP: Startup = {
   launchOnStartup: false,
@@ -62,7 +76,7 @@ function load(): Prefs {
       density: p.density === 'compact' ? 'compact' : 'comfortable',
       pinned: Array.isArray(p.pinned) ? p.pinned : [],
       lastSeen: p.lastSeen && typeof p.lastSeen === 'object' ? p.lastSeen : {},
-      costs: p.costs && typeof p.costs === 'object' ? { ...DEFAULT_COSTS, ...p.costs } : { ...DEFAULT_COSTS },
+      costs: migrateCosts(p.costs),
       startup:
         p.startup && typeof p.startup === 'object'
           ? { ...DEFAULT_STARTUP, ...p.startup }
@@ -231,7 +245,7 @@ async function hydrateUiPrefs(): Promise<void> {
       ...prefs,
       theme: ui.theme === 'light' || ui.theme === 'system' ? ui.theme : 'dark',
       density: ui.density === 'compact' ? 'compact' : 'comfortable',
-      costs: { ...DEFAULT_COSTS, ...ui.costs },
+      costs: migrateCosts(ui.costs),
       notifications: { ...DEFAULT_NOTIF, ...ui.notifications },
       pinned: Array.isArray(ui.pinned) ? ui.pinned : prefs.pinned,
       awaitingCollapsed: typeof ui.awaitingCollapsed === 'boolean' ? ui.awaitingCollapsed : prefs.awaitingCollapsed,
@@ -452,7 +466,7 @@ export function useLastSeen(): Record<string, VerdictType> {
 /* ---- broker cost assumptions ---- */
 export const getCosts = (): Costs => prefs.costs
 export function setCosts(costs: Costs): void {
-  prefs = { ...prefs, costs }
+  prefs = { ...prefs, costs: stampCosts(costs) }
   save()
 }
 

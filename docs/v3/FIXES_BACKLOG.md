@@ -8,16 +8,18 @@ and fold a summary into the progress log then.
 
 | # | Item | Status |
 |---|---|---|
-| 1 | Exclude InvIT/REIT from live scoring | decided, not implemented |
-| 2 | Time format mixing — 12h IST vs 24h | open → fold into **10** |
-| 3 | Broker cost defaults can't reach a persisted install | open |
-| 4 | Technical names leaking into user-facing text | open → fold into **10** |
-| 5 | Listing prices dropped for non-`EQ` series | ✅ **closed** — merged + deployed 2026-08-03 |
-| 6 | NSE holiday calendar expires 2026-12-31 | open, dated (act each December) |
-| 7 | Bidding open/close dates never shown | open → fold into **10** |
-| 8 | Close-day countdown rolls to "23h left" after 17:00 | open — **highest user impact** |
-| 9 | Upcoming anchor day: `disclosed` (9a) + calendar-day bug (9b) | open — 9a → **10**, 9b functional |
-| 10 | Full UI text & wording sweep | open — **do last** (absorbs 2, 4, 7, 9a) |
+| 1 | Exclude InvIT/REIT from live scoring | ✅ fixed 2026-12-11 (structural category signal + narrow name backstop) |
+| 2 | Time format mixing — 12h IST vs 24h | ✅ already resolved by the trend-chart redesign (`fmtClock`: 12h, IST read off the ISO string) |
+| 3 | Broker cost defaults can't reach a persisted install | ✅ fixed 2026-12-11 (`costs` version stamp + one-time `oth` re-seed) |
+| 4 | Technical names leaking into user-facing text | ✅ fixed 2026-12-17 (feature labels, `P=` → plain wording) |
+| 5 | Listing prices dropped for non-`EQ` series | ✅ **closed** — merged + deployed 2026-08-03; 2026-12-11 follow-up: price retry no longer hard-stops at 10 days (`PRICE_RETRY_MAX_DAYS=120`), so rows past the overdue flag self-heal |
+| 6 | NSE holiday calendar expires 2026-12-31 | **open, blocked** — NSE's official 2027 circular not confirmable from here; third-party lists only. Load it from nsearchives.nseindia.com, don't guess |
+| 7 | Bidding open/close dates never shown | ✅ fixed 2026-12-17 (Detail 'Bidding' line + close date on open Live rows) |
+| 8 | Close-day countdown rolls to "23h left" after 17:00 | ✅ fixed 2026-12-11 |
+| 9 | Upcoming anchor day: `disclosed` (9a) + calendar-day bug (9b) | 9b ✅ fixed 2026-12-11 (server-computed trading-day `anchor_date`); 9a date now shown; rest → **10** |
+| 10 | Full UI text & wording sweep | partly done 2026-12-17 (column headers, verdict badge, sidebar, reason text); rest needs operator voice |
+| 11 | Closed issues never resolving when NSE's past-issues feed has no listing date (trust units, renamed symbols, feed lag) | ✅ fixed 2026-12-17 — listing day + prices inferred from NSE's own bhavcopy |
+| 12 | Renamed symbols never found; withdrawn IPOs pending forever | ✅ fixed 2026-12-17 — company-name+close-date match to the new ticker; terminal `listing_lapsed` state after 30 days |
 
 Suggested order: functional first (**8** → **9b** → **1** → **3**), then **10** as the consolidating
 copy pass, with **6** on its own December clock.
