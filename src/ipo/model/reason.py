@@ -28,21 +28,21 @@ def _cite(name: str, features: IPOFeatures) -> str | None:
         case "gmp_level" if f.gmp_level is not None:
             return f"GMP +{f.gmp_level:.0f}%"
         case "gmp_slope" if f.gmp_slope is not None:
-            return f"GMP slope {f.gmp_slope:+.0f}%"
+            return f"GMP trend {f.gmp_slope:+.0f}%"
         case "qib_sub" if f.qib_sub is not None:
-            return f"QIB {f.qib_sub:.0f}×"
+            return f"QIB subscription {f.qib_sub:.0f}×"
         case "nii_sub" if f.nii_sub is not None:
-            return f"NII {f.nii_sub:.0f}×"
+            return f"HNI subscription {f.nii_sub:.0f}×"
         case "retail_sub" if f.retail_sub is not None:
-            return f"retail {f.retail_sub:.0f}×"
+            return f"retail subscription {f.retail_sub:.0f}×"
         case "anchor_quality" if f.anchor_quality is not None:
             return f"anchor quality {f.anchor_quality:.2f}"
         case "relative_valuation" if f.relative_valuation is not None:
             return f"valuation {f.relative_valuation:.2f}× peers"
         case "ofs_fraction" if f.ofs_fraction is not None:
-            return f"OFS {f.ofs_fraction * 100:.0f}%"
+            return f"offer-for-sale share {f.ofs_fraction * 100:.0f}%"
         case "market_regime" if f.market_regime is not None:
-            return f"regime {f.market_regime:+.2f}"
+            return f"market backdrop {f.market_regime:+.2f}"
         case _:
             return None
 
@@ -80,11 +80,15 @@ def generate_reason(
 
     if kill_flags:
         prob_note = (
-            f" despite P={probability:.0%}" if calibrated and probability is not None else ""
+            f" despite a {probability:.0%} probability"
+            if calibrated and probability is not None
+            else ""
         )
         parts.append(f"Kill-flag override{prob_note}: {', '.join(kill_flags)}")
     elif reason_cites:
-        prefix = f"P={probability:.0%}. " if calibrated and probability is not None else ""
+        prefix = (
+            f"Probability {probability:.0%}. " if calibrated and probability is not None else ""
+        )
         parts.append(f"{prefix}Driven by {', '.join(reason_cites)}")
     else:
         parts.append("No positive signal among available features")

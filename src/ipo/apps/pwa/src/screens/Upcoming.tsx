@@ -91,7 +91,7 @@ export function Upcoming({ onOpen }: { onOpen: (id: string) => void }) {
       <div className="lhead grid-up">
         <div>Company</div>
         <div>Opens</div>
-        <div>Structure preview</div>
+        <div>Issue structure</div>
         <div>Valuation</div>
       </div>
       <div className="rows">

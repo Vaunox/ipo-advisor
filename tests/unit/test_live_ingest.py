@@ -631,3 +631,66 @@ def test_happy_path_is_byte_identical_regardless_of_existing() -> None:
     assert without == with_existing  # existing had zero effect on the fetched (happy) path
     assert without[0].qib_sub == 3.48
     assert without[0].captured_at == datetime(2026, 7, 3, 12, 0)
+
+
+class _DatedPrices(_StubClient):
+    """Bhavcopy double keyed by (symbol, day) — the inference probe is date-sensitive."""
+
+    def __init__(self, rows: dict[tuple[str, date], tuple[float, float]], past: list[NsePastIssue]):
+        super().__init__(None, None, past, None, None, None)
+        self._rows = rows
+
+    def listing_prices(self, symbol: str, listing_day: date) -> tuple[float, float] | None:
+        return self._rows.get((symbol, listing_day))
+
+
+_LATE = lambda: datetime(2026, 7, 20, 12, 0)  # noqa: E731 — well past KNACK's T+3 (2026-07-08)
+
+
+def test_listing_inferred_from_bhavcopy_when_feed_has_no_date() -> None:
+    """Feed row exists but its listing date never arrives ('-'): the trading file settles it."""
+    from dataclasses import replace
+
+    repo = _Repo([_awaiting_knack()])
+    client = _DatedPrices(
+        {("KNACK", date(2026, 7, 8)): (175.0, 182.5)}, [replace(_KNACK_PAST, listing_date=None)]
+    )
+    assert resolve_listings(cast(Repository, repo), cast(NseClient, client), clock=_LATE) == 1
+    r = _require(repo, "knack")
+    assert r.listing_date == date(2026, 7, 8)
+    assert (r.listing_open, r.listing_close) == (175.0, 182.5)
+
+
+def test_listing_inferred_when_symbol_absent_from_feed_entirely() -> None:
+    repo = _Repo([_awaiting_knack()])
+    client = _DatedPrices({("KNACK", date(2026, 7, 9)): (150.0, 160.0)}, [])
+    assert resolve_listings(cast(Repository, repo), cast(NseClient, client), clock=_LATE) == 1
+    assert _require(repo, "knack").listing_date == date(2026, 7, 9)
+
+
+def test_inference_rejects_a_reused_ticker_already_trading_before() -> None:
+    repo = _Repo([_awaiting_knack()])
+    client = _DatedPrices(
+        {("KNACK", date(2026, 7, 8)): (175.0, 182.5), ("KNACK", date(2026, 7, 7)): (90.0, 91.0)}, []
+    )
+    assert resolve_listings(cast(Repository, repo), cast(NseClient, client), clock=_LATE) == 0
+    assert _require(repo, "knack").listing_date is None
+
+
+def test_inference_waits_until_past_expected_listing_day() -> None:
+    repo = _Repo([_awaiting_knack()])
+    client = _DatedPrices({("KNACK", date(2026, 7, 8)): (175.0, 182.5)}, [])
+    # clock 2026-07-08 = T+3 itself: the feed may just be late, don't infer yet
+    assert (
+        resolve_listings(
+            cast(Repository, repo), cast(NseClient, client), clock=lambda: datetime(2026, 7, 8, 12)
+        )
+        == 0
+    )
+
+
+def test_trust_unit_iv_series_prices_resolve_without_feed_date() -> None:
+    from ipo.data.sources.nse import parse_listing_prices
+
+    csv_text = "TckrSymb,SctySrs,OpnPric,ClsPric\nCUBEINVIT,IV,155.0,156.96\n"
+    assert parse_listing_prices(csv_text, "CUBEINVIT") == (155.0, 156.96)

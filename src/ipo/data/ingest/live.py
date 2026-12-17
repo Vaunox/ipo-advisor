@@ -21,7 +21,7 @@ from datetime import date, datetime
 
 from pydantic import ValidationError
 
-from ipo.core.calendar import now_ist
+from ipo.core.calendar import next_trading_day, now_ist, previous_trading_day
 from ipo.core.constants import SEGMENT_MAINBOARD
 from ipo.core.interfaces import Repository
 from ipo.core.logging import get_logger
@@ -211,6 +211,49 @@ PRICE_BACKFILL_DAYS = 10
 PRICE_RETRY_MAX_DAYS = 120
 
 
+# T+3 (SEBI): working days from book close to listing; inference only looks once that has passed.
+_LISTING_T = 3
+# Trading days past the expected listing day the bhavcopy probe will scan for a first row.
+_INFER_WINDOW = 12
+
+
+def _infer_listing_from_bhavcopy(
+    client: NseClient, record: IPORecord, today: date
+) -> tuple[date, tuple[float, float]] | None:
+    """Find a closed issue's listing day from NSE's own daily trading file. Never raises.
+
+    The first trading day on which the symbol has a bhavcopy row IS its listing day, and that row's
+    open/close ARE the listing-day prices — the numbers ``listing_prices`` returns once the
+    past-issues feed catches up. It is NSE-authoritative and needs no second source.
+
+    Guard against a re-used ticker (a different, already-trading company with the same symbol): the
+    trading day BEFORE the candidate must carry no row for the symbol, else it was trading already
+    and the row proves nothing about THIS issue. If any file is unavailable we stop and return
+    ``None`` rather than guess — the next cycle retries.
+    """
+    expected = record.close_date
+    for _ in range(_LISTING_T):
+        expected = next_trading_day(expected)
+    if today <= expected:
+        return None  # not yet past T+3: the feed may simply not have caught up, nothing to infer
+    day = expected
+    for _ in range(_INFER_WINDOW):
+        if day > today:
+            return None
+        try:
+            prices = client.listing_prices(record.ipo_id.upper(), day)
+        except SourceError:
+            return None  # file not published yet / archive host down — retry next cycle
+        if prices is not None:
+            try:
+                before = client.listing_prices(record.ipo_id.upper(), previous_trading_day(day))
+            except SourceError:
+                return None
+            return None if before is not None else (day, prices)
+        day = next_trading_day(day)
+    return None
+
+
 def resolve_listings(
     repo: Repository, client: NseClient, *, clock: Callable[[], datetime] = now_ist
 ) -> int:
@@ -247,8 +290,49 @@ def resolve_listings(
     resolved = 0
     for record in awaiting:
         issue = past.get(record.ipo_id.upper())  # ipo_id is the NSE symbol, lower-cased
-        if issue is None or issue.listing_date is None or issue.listing_date > today:
-            continue  # not listed yet (or not on NSE)
+        if issue is not None and issue.listing_date is not None and issue.listing_date > today:
+            continue  # NSE itself says it lists in the future
+        if issue is None and record.listing_date is not None:
+            # Date already stamped (earlier cycle) but the feed no longer lists it — price straight
+            # from the bhavcopy of the day we hold.
+            try:
+                held = client.listing_prices(record.ipo_id.upper(), record.listing_date)
+            except SourceError:
+                continue
+            if held is not None:
+                repo.upsert(
+                    record.model_copy(update={"listing_open": held[0], "listing_close": held[1]})
+                )
+                resolved += 1
+            continue
+        if issue is None or issue.listing_date is None:
+            # NSE's past-issues feed has no (usable) listing date for this closed issue. That is the
+            # lag/absent-row strand: trust units (InvIT/REIT), renamed symbols and feed delays all
+            # land here and used to wait on the feed forever. Fall back to the trading record.
+            inferred = _infer_listing_from_bhavcopy(client, record, today)
+            if inferred is None:
+                continue  # genuinely not trading yet (or the evidence is unavailable this cycle)
+            listing_day, inferred_prices = inferred
+            try:
+                repo.upsert(
+                    record.model_copy(
+                        update={
+                            "listing_date": listing_day,
+                            "listing_open": inferred_prices[0],
+                            "listing_close": inferred_prices[1],
+                        }
+                    )
+                )
+                resolved += 1
+                _log.info(
+                    "listing_inferred_from_bhavcopy",
+                    extra={"symbol": record.ipo_id, "listing_date": listing_day.isoformat()},
+                )
+            except (ValidationError, ValueError) as exc:
+                _log.warning(
+                    "listing_resolve_skipped", extra={"symbol": record.ipo_id, "error": str(exc)}
+                )
+            continue
         update: dict[str, object] = {}
         if record.listing_date is None:
             update["listing_date"] = issue.listing_date

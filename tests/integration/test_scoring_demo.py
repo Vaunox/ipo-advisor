@@ -86,7 +86,7 @@ def test_unclosed_book_is_insufficient_signal(config: AppConfig) -> None:
     v = _evaluate(_strong_record(), _ASOF_BEFORE, config, rising)
     assert v.verdict is VerdictType.INSUFFICIENT_SIGNAL
     assert v.probability is None
-    assert "INSUFFICIENT_SIGNAL" in v.reason
+    assert "Not enough data to score" in v.reason
 
 
 def test_placeholder_calibrator_is_not_release_ready() -> None:

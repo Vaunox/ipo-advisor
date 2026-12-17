@@ -91,6 +91,7 @@ function Row({
         </div>
         <small>
           {row.segment} · {sizeLabel(row.issue_size_cr)} · {st.live ? <b>{st.text}</b> : st.text}
+          {st.live && <> · closes {formatDateOnly(row.close_date, { day: 'numeric', month: 'short' })}</>}
         </small>
       </div>
       <div>
@@ -245,9 +246,9 @@ export function Live({ onOpen }: { onOpen: (id: string) => void }) {
           Verdict<span className="caret">{caret('verdict')}</span>
         </div>
         <div data-sort="prob" className={cls('prob')} onClick={() => toggleSort('prob')}>
-          Prob.<span className="caret">{caret('prob')}</span>
+          Probability<span className="caret">{caret('prob')}</span>
         </div>
-        <div>Grounded reason</div>
+        <div>Why</div>
       </div>
       {ordered.length ? (
         <div className="rows">
