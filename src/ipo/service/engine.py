@@ -32,7 +32,7 @@ from ipo.features.build import build_features
 from ipo.features.regime import compute_regime
 from ipo.model.verdict import evaluate
 from ipo.service.allotment import retail_allotment_odds
-from ipo.service.lifecycle import is_listing_overdue
+from ipo.service.lifecycle import is_listing_lapsed, is_listing_overdue
 from ipo.service.transitions import TransitionStore
 from ipo.service.views import HistoryRow, IPODetail, IPOListRow, VerdictTransitionView
 
@@ -201,6 +201,7 @@ class VerdictEngine:
                     kill_flags=v.kill_flags,
                     listing_overdue=is_listing_overdue(record, today),
                     anchor_date=previous_trading_day(record.open_date),
+                    listing_lapsed=is_listing_lapsed(record, today),
                 )
             )
         return rows

@@ -694,3 +694,53 @@ def test_trust_unit_iv_series_prices_resolve_without_feed_date() -> None:
 
     csv_text = "TckrSymb,SctySrs,OpnPric,ClsPric\nCUBEINVIT,IV,155.0,156.96\n"
     assert parse_listing_prices(csv_text, "CUBEINVIT") == (155.0, 156.96)
+
+
+def test_renamed_symbol_resolves_through_company_name_and_new_ticker() -> None:
+    """Book ran as KNACK; NSE files the company as KNACKNEW — price comes from the NEW ticker."""
+    from dataclasses import replace
+
+    repo = _Repo([_awaiting_knack()])
+    renamed = replace(_KNACK_PAST, symbol="KNACKNEW")  # same company, same close date
+    client = _DatedPrices({("KNACKNEW", date(2026, 7, 8)): (175.0, 182.5)}, [renamed])
+    assert resolve_listings(cast(Repository, repo), cast(NseClient, client), clock=_CLOCK) == 1
+    r = _require(repo, "knack")  # identity (ipo_id) is unchanged
+    assert r.listing_date == date(2026, 7, 8)
+    assert (r.listing_open, r.listing_close) == (175.0, 182.5)
+
+
+def test_rename_inference_uses_the_new_ticker_when_feed_date_is_missing() -> None:
+    from dataclasses import replace
+
+    repo = _Repo([_awaiting_knack()])
+    renamed = replace(_KNACK_PAST, symbol="KNACKNEW", listing_date=None)
+    client = _DatedPrices({("KNACKNEW", date(2026, 7, 8)): (175.0, 182.5)}, [renamed])
+    assert resolve_listings(cast(Repository, repo), cast(NseClient, client), clock=_LATE) == 1
+    assert _require(repo, "knack").listing_date == date(2026, 7, 8)
+
+
+def test_name_match_requires_the_same_book_close_date() -> None:
+    """A different issue that merely shares the company name must not cross-match."""
+    from dataclasses import replace
+
+    repo = _Repo([_awaiting_knack()])
+    other = replace(_KNACK_PAST, symbol="OLDKNACK", close_date=date(2019, 3, 1))
+    client = _DatedPrices({("OLDKNACK", date(2026, 7, 8)): (1.0, 2.0)}, [other])
+    assert resolve_listings(cast(Repository, repo), cast(NseClient, client), clock=_CLOCK) == 0
+
+
+def test_lapsed_issue_is_not_probed_in_daily_files() -> None:
+    """A withdrawn issue (30+ days, no listing) stops costing a file scan every cycle."""
+    repo = _Repo([_awaiting_knack()])
+    probes: list[date] = []
+
+    class _Counting(_DatedPrices):
+        def listing_prices(self, symbol: str, listing_day: date) -> tuple[float, float] | None:
+            probes.append(listing_day)
+            return None
+
+    client = _Counting({}, [])
+    resolve_listings(
+        cast(Repository, repo), cast(NseClient, client), clock=lambda: datetime(2026, 9, 1, 12)
+    )
+    assert probes == []

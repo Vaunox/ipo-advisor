@@ -7,7 +7,7 @@ and stays quiet for on-track IPOs. Offline + deterministic (fixed clock, real NS
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from ipo.core.types import IPORecord, Segment
@@ -117,3 +117,28 @@ def test_overdue_listings_over_a_real_parquet_store(tmp_path: Path) -> None:
     assert dict(overdue_listings(repo.list_all(), date(2026, 7, 30))) == {
         "strand": OVERDUE_UNRESOLVED
     }
+
+
+def test_lapsed_when_never_listed_past_the_lapse_window() -> None:
+    from ipo.data.ingest.live import LISTING_LAPSE_DAYS
+    from ipo.service.lifecycle import is_listing_lapsed, lapsed_listings
+
+    rec = _rec("w", close=_CLOSE)
+    inside = _CLOSE + timedelta(days=LISTING_LAPSE_DAYS)
+    past = _CLOSE + timedelta(days=LISTING_LAPSE_DAYS + 1)
+    assert not is_listing_lapsed(rec, inside)
+    assert is_listing_lapsed(rec, past)
+    assert lapsed_listings([rec], past) == ["w"]
+
+
+def test_lapsed_is_terminal_not_an_overdue_strand() -> None:
+    rec = _rec("w", close=_CLOSE)
+    far = date(2026, 12, 1)
+    assert listing_overdue_state(rec, far) is None  # no longer a fault to chase forever
+
+
+def test_listed_issue_is_never_lapsed() -> None:
+    from ipo.service.lifecycle import is_listing_lapsed
+
+    rec = _rec("ok", close=_CLOSE, listing=date(2026, 7, 9), listing_open=120.0)
+    assert not is_listing_lapsed(rec, date(2026, 12, 1))

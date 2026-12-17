@@ -83,6 +83,8 @@ export interface IPOListRow {
   listing_overdue: boolean
   // v3 backlog 9b: last NSE trading day before the issue opens (server-computed; optional for older engines).
   anchor_date?: string | null
+  // closed issue that never listed within the lapse window (likely withdrawn) — a terminal state
+  listing_lapsed?: boolean
 }
 
 export interface HistoryRow {

@@ -179,7 +179,8 @@ def test_overdue_listing_crossing_is_logged_once(caplog: pytest.LogCaptureFixtur
     # the operator runs the heartbeat ritual — and is NOT re-logged every cycle while it persists.
     config = load_config(env="dev", environ={})
     stranded = _record(open_d=date(2026, 1, 1), close_d=date(2026, 1, 3))  # closed, never listed
-    clock = lambda: datetime(2026, 6, 15, 12, tzinfo=IST)  # noqa: E731 — well past close + grace
+    # past close + grace, but inside the 30-day lapse window
+    clock = lambda: datetime(2026, 1, 15, 12, tzinfo=IST)  # noqa: E731
     source = _FakeSource([], [stranded])
     scheduler = ScoringScheduler(source=source, config=config, clock=clock)
     with caplog.at_level(logging.WARNING, logger="ipo.service.scheduler"):

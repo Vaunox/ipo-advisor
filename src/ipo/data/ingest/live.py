@@ -16,6 +16,7 @@ logged — a live-data hiccup must never crash the sidecar (it degrades to the l
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from datetime import date, datetime
 
@@ -210,6 +211,19 @@ PRICE_BACKFILL_DAYS = 10
 # never has a bhavcopy row (BSE-only) does not re-fetch indefinitely.
 PRICE_RETRY_MAX_DAYS = 120
 
+# A closed issue with NO listing date this many calendar days after its book closed has lapsed:
+# listings follow close by T+3 (days, even with a slip), so a month of silence from NSE's
+# feed AND its daily trading file means the issue was withdrawn / never completed, not "pending".
+# Public: the lifecycle classifier keys the terminal "lapsed" state off the SAME number.
+LISTING_LAPSE_DAYS = 30
+
+
+def _norm_name(name: str) -> str:
+    """Comparable company name: lowercase alphanumerics, corporate suffix dropped."""
+    text = re.sub(r"[^a-z0-9 ]", " ", name.lower())
+    words = [w for w in text.split() if w not in {"limited", "ltd", "pvt", "private"}]
+    return "".join(words)
+
 
 # T+3 (SEBI): working days from book close to listing; inference only looks once that has passed.
 _LISTING_T = 3
@@ -218,7 +232,7 @@ _INFER_WINDOW = 12
 
 
 def _infer_listing_from_bhavcopy(
-    client: NseClient, record: IPORecord, today: date
+    client: NseClient, record: IPORecord, today: date, symbol: str | None = None
 ) -> tuple[date, tuple[float, float]] | None:
     """Find a closed issue's listing day from NSE's own daily trading file. Never raises.
 
@@ -231,6 +245,9 @@ def _infer_listing_from_bhavcopy(
     and the row proves nothing about THIS issue. If any file is unavailable we stop and return
     ``None`` rather than guess — the next cycle retries.
     """
+    if (today - record.close_date).days > LISTING_LAPSE_DAYS:
+        return None  # lapsed: stop probing daily files for an issue that never traded
+    sym = (symbol or record.ipo_id).upper()
     expected = record.close_date
     for _ in range(_LISTING_T):
         expected = next_trading_day(expected)
@@ -241,12 +258,12 @@ def _infer_listing_from_bhavcopy(
         if day > today:
             return None
         try:
-            prices = client.listing_prices(record.ipo_id.upper(), day)
+            prices = client.listing_prices(sym, day)
         except SourceError:
             return None  # file not published yet / archive host down — retry next cycle
         if prices is not None:
             try:
-                before = client.listing_prices(record.ipo_id.upper(), previous_trading_day(day))
+                before = client.listing_prices(sym, previous_trading_day(day))
             except SourceError:
                 return None
             return None if before is not None else (day, prices)
@@ -282,7 +299,10 @@ def resolve_listings(
     if not awaiting:
         return 0
     try:
-        past = {p.symbol.upper(): p for p in client.past_issues(force=True)}
+        past_rows = client.past_issues(force=True)
+        past = {p.symbol.upper(): p for p in past_rows}
+        # A renamed ticker keeps its COMPANY: index by name so the new symbol can be found.
+        past_by_name = {(_norm_name(p.company), p.close_date): p for p in past_rows if p.company}
     except SourceError as exc:
         _log.warning("listing_resolve_past_failed", extra={"error": str(exc)})
         return 0
@@ -290,6 +310,12 @@ def resolve_listings(
     resolved = 0
     for record in awaiting:
         issue = past.get(record.ipo_id.upper())  # ipo_id is the NSE symbol, lower-cased
+        if issue is None:
+            # Symbol changed between the book and the listing: NSE now files the company under the
+            # new ticker. Resolve through the company name; every price lookup below then uses the
+            # ISSUE's symbol, so the daily-file lookup follows the rename.
+            # Name AND book-close date must both agree, so a re-used company name can't cross-match.
+            issue = past_by_name.get((_norm_name(record.name), record.close_date))
         if issue is not None and issue.listing_date is not None and issue.listing_date > today:
             continue  # NSE itself says it lists in the future
         if issue is None and record.listing_date is not None:
@@ -309,7 +335,9 @@ def resolve_listings(
             # NSE's past-issues feed has no (usable) listing date for this closed issue. That is the
             # lag/absent-row strand: trust units (InvIT/REIT), renamed symbols and feed delays all
             # land here and used to wait on the feed forever. Fall back to the trading record.
-            inferred = _infer_listing_from_bhavcopy(client, record, today)
+            inferred = _infer_listing_from_bhavcopy(
+                client, record, today, issue.symbol if issue is not None else None
+            )
             if inferred is None:
                 continue  # genuinely not trading yet (or the evidence is unavailable this cycle)
             listing_day, inferred_prices = inferred

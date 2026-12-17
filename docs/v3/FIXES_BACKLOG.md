@@ -19,6 +19,7 @@ and fold a summary into the progress log then.
 | 9 | Upcoming anchor day: `disclosed` (9a) + calendar-day bug (9b) | 9b ✅ fixed 2026-12-11 (server-computed trading-day `anchor_date`); 9a date now shown; rest → **10** |
 | 10 | Full UI text & wording sweep | partly done 2026-12-17 (column headers, verdict badge, sidebar, reason text); rest needs operator voice |
 | 11 | Closed issues never resolving when NSE's past-issues feed has no listing date (trust units, renamed symbols, feed lag) | ✅ fixed 2026-12-17 — listing day + prices inferred from NSE's own bhavcopy |
+| 12 | Renamed symbols never found; withdrawn IPOs pending forever | ✅ fixed 2026-12-17 — company-name+close-date match to the new ticker; terminal `listing_lapsed` state after 30 days |
 
 Suggested order: functional first (**8** → **9b** → **1** → **3**), then **10** as the consolidating
 copy pass, with **6** on its own December clock.

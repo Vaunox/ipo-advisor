@@ -72,6 +72,8 @@ class IPOListRow(BaseModel):
     # v3 backlog 9b: the anchor-allotment day = the last NSE TRADING day before the issue opens,
     # computed server-side from the one Python holiday calendar (the frontend has none).
     anchor_date: date | None = None
+    # True for a closed issue that never listed within the lapse window — i.e. likely withdrawn.
+    listing_lapsed: bool = False
 
 
 class HistoryRow(BaseModel):
