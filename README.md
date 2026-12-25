@@ -61,8 +61,6 @@ npm run dev
 - [Operations manual](operations/README.md): health checks, recalibration and releases
 - [Build handoff](docs/BUILD_HANDOFF.md): the original phase-by-phase build guide
 
-This project was built with Claude Code, working from written specifications with a pass-or-fail check at the end of each phase.
-
 ---
 
 *For research and information only, not financial advice. A calibrated probability is an estimate, not a promise.*
