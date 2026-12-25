@@ -1,25 +1,68 @@
-# IPO Listing-Gains Advisor — Build Handoff
+# IPO Advisor
 
-This project is **built, shipped, and closed** — a private Windows app that serves genuine NSE-live IPO verdicts. The archival record of *why the model is shaped as it is* (every gate, CI, and rejected feature) lives in [`docs/PROJECT_LOG.md`](docs/PROJECT_LOG.md); the *how to operate/maintain it* procedures in [`operations/README.md`](operations/README.md). The specs below (blueprint + deep dives) remain the governing design; the folder was originally a build handoff for a coding agent (e.g. Claude Code).
+A Windows app that collects live data on Indian mainboard IPOs and turns it into a clear view: **apply**, **marginal** or **skip**, with the reasons behind it.
 
-## Contents
-- `MASTER_BLUEPRINT_IPO_Listing_Advisor_Handoff.md` — the spec to build from, top to bottom. Engineering ground rules, locked decisions, the seven-layer architecture, and a phase-gated build program (Phase 0 → the Windows `.exe` + Android APK).
-- `docs/deep_dives/` — full rationale per layer. Open the matching deep-dive at the start of each phase. Start with `00_DeepDives_Index.md`.
+[Website](https://www.ipoadv.in/) · [Microsoft Store](https://apps.microsoft.com/detail/9p7n3mlvkkl3)
 
-## How to start the build
-Open this folder in Claude Code and say:
+![IPO Advisor website, with a sample of the app's signals screen](docs/images/website.png)
 
-> "Read `MASTER_BLUEPRINT_IPO_Listing_Advisor_Handoff.md` and `docs/deep_dives/00_DeepDives_Index.md`. Follow the Engineering Ground Rules (Part I). We're building **Phase 0**. Read its reference and Deep Dive #1, build every deliverable to the GATE criteria, write the tests, update the Progress Log, then make one commit `feat(p0): …` and tag the gate."
+*The app screen shown on the website uses sample data.*
 
-Then proceed one phase at a time, not advancing until each GATE passes.
+## What it does
 
-## The two hard checkpoints (do not skip)
-- **Phase 4 — the reliability gate** (Deep Dive #4): no probability is shown to a user until the calibrator tracks predicted-vs-actual and the look-ahead shuffle collapses skill to chance.
-- **Phase 5 — the GMP re-calibration gate** (Deep Dive #5): GMP stays in the model only if it measurably improves calibration; otherwise it is removed.
+- Collects subscription, price and listing data for open, upcoming and past IPOs.
+- Scores each issue and shows a probability only when the model has passed its reliability check.
+- Explains each result with the actual values that drove it.
+- Sends desktop and Telegram alerts.
+- Keeps a history of past calls, so they can be compared with what happened.
 
-## Before Phase 4
-The calibration gate needs **≥100 past mainboard IPOs with clean listing-day labels**. Confirm that sample can be assembled (Phase 1) before relying on the calibrated probabilities.
+It is advisory only. It never places orders.
+
+## How it is built
+
+| Part | Technology | Where |
+| --- | --- | --- |
+| Data collection and storage | Python, Requests, Beautiful Soup, Parquet | `src/ipo/data/` |
+| Features, scoring and calibration | Python, NumPy | `src/ipo/features/`, `src/ipo/model/`, `src/ipo/calibration/` |
+| Read-only API and scheduler | FastAPI | `src/ipo/service/` |
+| Dashboard | React, TypeScript, Vite | `src/ipo/apps/pwa/` |
+| Windows app | Electron, with the Python engine bundled by PyInstaller | `src/ipo/apps/desktop/`, `packaging/` |
+| Always-on data service | FastAPI on a Linux server | `src/ipo/vm/`, `operations/` |
+| Website | HTML, CSS, JavaScript | `website/` |
+
+## Quality checks
+
+Every push runs linting, formatting, type checks and tests for the Python code, plus type checks and tests for the TypeScript code. See [the CI workflow](.github/workflows/ci.yml).
+
+The model was calibrated on 358 past IPOs. Features that did not improve results on unseen data were left out, and the evidence for each decision is in the [project log](docs/PROJECT_LOG.md).
+
+## Run it locally
+
+You need Python 3.11 or newer.
+
+```bash
+python -m venv .venv
+source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+pytest
+```
+
+For the dashboard, you need Node 24:
+
+```bash
+cd src/ipo/apps/pwa
+npm ci
+npm run dev
+```
+
+## More documentation
+
+- [Project log](docs/PROJECT_LOG.md): what was tested, what was rejected and why
+- [Operations manual](operations/README.md): health checks, recalibration and releases
+- [Build handoff](docs/BUILD_HANDOFF.md): the original phase-by-phase build guide
+
+This project was built with Claude Code, working from written specifications with a pass-or-fail check at the end of each phase.
 
 ---
 
-*Engineering/research reference, not financial advice. The system is advisory only — it places no orders; the operator bids and sells by hand. A calibrated probability is an estimate, not an assurance.*
+*For research and information only, not financial advice. A calibrated probability is an estimate, not a promise.*
